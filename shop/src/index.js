@@ -66,6 +66,7 @@ async function route(request, env, ctx) {
   if (path === "/robots.txt") return new Response("User-agent: *\nDisallow: /admin\n", { headers: { "content-type": "text/plain" } });
   if (path === "/dashboard" && method === "GET") return dashboard(request, env);
   if (path === "/qr" && method === "GET") return qrSheet(env, url);
+  if (path === "/list" && method === "GET") return shoppingList(request, env, url);
   if (path === "/admin" && method === "GET") return adminPage(request, env, url);
   if (path === "/admin/login" && method === "POST") return adminLogin(request, env, ctx);
   if (path === "/admin/verify" && method === "GET") return adminVerifyForm(url);
@@ -151,8 +152,17 @@ async function getItem(env, slug, includeInactive = false) {
   return env.DB.prepare(`SELECT * FROM items WHERE slug = ?${includeInactive ? "" : " AND active = 1"}`).bind(slug).first();
 }
 
-async function openReportFor(env, itemId) {
-  return env.DB.prepare("SELECT * FROM reports WHERE item_id = ? AND status = 'open'").bind(itemId).first();
+async function openReportFor(env, itemId, variant = null) {
+  return env.DB.prepare("SELECT * FROM reports WHERE item_id = ? AND COALESCE(variant, '') = ? AND status = 'open'").bind(itemId, variant || "").first();
+}
+
+// An item's options (e.g. screw sizes, sandpaper grits), one per line.
+function optionsOf(item) {
+  return String(item.options || "").split("\n").map((o) => o.trim()).filter(Boolean);
+}
+
+function itemLabel(name, variant) {
+  return variant ? `${name} (${variant})` : name;
 }
 
 // ---------- layout ----------
@@ -201,6 +211,11 @@ label{display:block;font-weight:700;margin:1rem 0 .3rem}
 .card pre{white-space:pre-wrap;font-family:inherit;margin:.5rem 0 0}
 .card img{max-width:180px;max-height:180px;display:block;margin-top:.5rem;border:1px solid var(--ink)}
 .search{margin:.4rem 0 1rem}
+ul.buy{list-style:none;padding:0;margin:0 0 1rem;border-top:1px solid var(--ink)}
+ul.buy li{display:flex;align-items:center;justify-content:space-between;gap:.6rem;border-bottom:1px solid var(--ink);padding:.7rem .1rem}
+ul.buy label{display:flex;gap:.8rem;align-items:flex-start;margin:0;font-weight:400;flex:1}
+ul.buy input[type=checkbox]{width:28px;height:28px;flex:none;margin-top:.1rem;accent-color:var(--signal)}
+ul.buy .meta{display:block;color:var(--muted);font-size:.85rem;white-space:pre-wrap}
 footer.bottom{border-top:2px solid var(--ink);margin-top:3rem;padding:1rem 0 2rem;font-size:.85rem;color:var(--muted)}
 table.admin{width:100%;border-collapse:collapse;font-size:.9rem}
 table.admin td,table.admin th{border-bottom:1px solid var(--ink);padding:.4rem;text-align:left;vertical-align:top}
@@ -240,7 +255,9 @@ ${opts.script ? `<script>${opts.script}</script>` : ""}
 async function home(env, url) {
   const items = (await env.DB.prepare("SELECT * FROM items WHERE active = 1 ORDER BY sort, name").all()).results;
   const open = (await env.DB.prepare("SELECT item_id, kind FROM reports WHERE status = 'open'").all()).results;
-  const byItem = new Map(open.map((r) => [r.item_id, r.kind]));
+  const rank = { unsafe: 4, out: 3, problem: 2, low: 1 };
+  const byItem = new Map();
+  for (const r of open) if (!byItem.has(r.item_id) || rank[r.kind] > rank[byItem.get(r.item_id)]) byItem.set(r.item_id, r.kind);
   const li = (it) => {
     const k = byItem.get(it.id);
     let chip = "";
@@ -264,7 +281,8 @@ async function home(env, url) {
 async function scanPage(env, slug, url) {
   const item = await getItem(env, slug);
   if (!item) return page("Not found", `<h1>We couldn't find that label</h1><p>It may have been retired. <a href="/">Pick the item from the list</a>.</p>`, { status: 404 });
-  const open = await openReportFor(env, item.id);
+  const opts = optionsOf(item);
+  const open = opts.length ? null : await openReportFor(env, item.id);
   const kind = url.searchParams.get("k");
   const isMachine = item.kind === "machine";
   const allowed = isMachine ? ["problem", "unsafe"] : ["low", "out"];
@@ -278,6 +296,26 @@ async function scanPage(env, slug, url) {
   }
 
   const head = `${banner}<p class="muted" style="margin:0">${esc(isMachine && slug !== "other" ? "Machine" : isMachine ? "Anything else" : "Supply")}</p><h1>${esc(item.name)}</h1>${sub ? `<p class="muted">${esc(sub)}</p>` : ""}`;
+
+  if (opts.length && !isMachine) {
+    const openOpts = (await env.DB.prepare("SELECT variant, kind, confirmations, updated_at FROM reports WHERE item_id = ? AND status = 'open'").bind(item.id).all()).results;
+    const already = openOpts.length ? `<div class="banner">Already reported: ${openOpts.map((r) => `<b>${esc(r.variant || "unspecified")}</b> ${esc(KIND_LABEL[r.kind].toLowerCase())}`).join(", ")}. Reporting one again adds your +1.</div>` : "";
+    const pre = url.searchParams.get("v");
+    const body = `${already}<p class="muted" style="margin:0">Supply</p><h1>${esc(item.name)}</h1>${sub ? `<p class="muted">${esc(sub)}</p>` : ""}${item.notes ? `<p class="muted">${linkify(item.notes)}</p>` : ""}
+<form method="post" action="/s/${esc(slug)}" enctype="multipart/form-data" id="f">
+<label for="variant">Which one?</label>
+<select id="variant" name="variant" required><option value="">Choose…</option>${opts.map((o) => `<option${o === pre ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>
+<div class="row2" style="margin-top:.8rem"><button class="btn primary" type="submit" name="kind" value="low">Running low</button><button class="btn danger" type="submit" name="kind" value="out">Out</button></div>
+<details><summary>Add a note, your name or a photo (optional)</summary>
+<label for="note">Anything to add?</label><textarea id="note" name="note" maxlength="1000"></textarea>
+<label for="name">Your first name</label><input type="text" id="name" name="name" maxlength="80" autocomplete="given-name">
+<label for="photo">Photo</label><input type="file" id="photo" name="photo" accept="image/*" capture="environment">
+</details></form>
+<p style="margin-top:2rem"><a href="/">Something else?</a> · <a href="/dashboard">Open reports</a></p>`;
+    const script = `(function(){var n=document.getElementById('name');try{n.value=localStorage.getItem('bkiaName')||''}catch(e){}
+document.getElementById('f').addEventListener('submit',function(){try{localStorage.setItem('bkiaName',n.value)}catch(e){}})})()`;
+    return page(item.name, body, { script });
+  }
 
   if (kind && allowed.includes(kind)) {
     const placeholder = isMachine ? "e.g. blade is dull, belt slipping, won't turn on" : "e.g. only one bottle left";
@@ -319,8 +357,9 @@ ${links.length ? `<div class="${links.length === 2 ? "row2" : ""}" style="margin
 async function thanks(env, slug, url) {
   const item = await getItem(env, slug, true);
   const bumped = url.searchParams.get("b") === "1";
+  const v = url.searchParams.get("v");
   return page("Thanks", `<h1>Thanks!</h1><p>${bumped ? "That was already reported, so we added your +1 and your note." : "The admins have been notified."}</p>
-<a class="btn" href="/s/${esc(slug)}">Back to ${esc(item ? item.name : "the item")}</a><a class="btn" href="/">Report something else</a>`);
+${v ? `<a class="btn primary" href="/s/${esc(slug)}">Report another ${esc(item ? item.name.toLowerCase() : "one")}</a>` : `<a class="btn" href="/s/${esc(slug)}">Back to ${esc(item ? item.name : "the item")}</a>`}<a class="btn" href="/">Report something else</a>`);
 }
 
 async function submitReport(request, env, ctx, slug) {
@@ -332,6 +371,12 @@ async function submitReport(request, env, ctx, slug) {
   if (!allowed.includes(kind)) return redirect(`/s/${slug}`);
   const note = String(form.get("note") || "").trim().slice(0, 1000);
   const name = String(form.get("name") || "").trim().slice(0, 80);
+  const opts = optionsOf(item);
+  let variant = null;
+  if (opts.length) {
+    variant = String(form.get("variant") || "");
+    if (!opts.includes(variant)) return redirect(`/s/${slug}`);
+  }
 
   const since = new Date(Date.now() - 10 * 60 * 1000).toISOString();
   const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE updated_at > ?").bind(since).first();
@@ -350,7 +395,7 @@ async function submitReport(request, env, ctx, slug) {
   }
 
   const now = nowIso();
-  const open = await openReportFor(env, item.id);
+  const open = await openReportFor(env, item.id, variant);
   let notify = false;
   let bumped = false;
   let reportId;
@@ -364,13 +409,16 @@ async function submitReport(request, env, ctx, slug) {
       .bind(addNote, newKind, photoKey, now, open.id).run();
   } else {
     const fullNote = note ? (name ? `${name}: ` : "") + note : null;
-    const r = await env.DB.prepare("INSERT INTO reports (item_id, kind, note, reporter_name, photo_key, created_at, updated_at) VALUES (?,?,?,?,?,?,?) RETURNING id")
-      .bind(item.id, kind, fullNote, name || null, photoKey, now, now).first();
+    const r = await env.DB.prepare("INSERT INTO reports (item_id, variant, kind, note, reporter_name, photo_key, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?) RETURNING id")
+      .bind(item.id, variant, kind, fullNote, name || null, photoKey, now, now).first();
     reportId = r.id;
     notify = true;
   }
   if (notify) ctx.waitUntil(sendAlert(env, reportId));
-  return redirect(`/s/${slug}/thanks${bumped ? "?b=1" : ""}`);
+  const q = new URLSearchParams();
+  if (bumped) q.set("b", "1");
+  if (variant) q.set("v", variant);
+  return redirect(`/s/${slug}/thanks${q.toString() ? "?" + q : ""}`);
 }
 
 async function photo(env, key) {
@@ -381,11 +429,11 @@ async function photo(env, key) {
 
 async function dashboard(request, env) {
   const admin = await currentAdmin(request, env);
-  const open = (await env.DB.prepare("SELECT r.*, i.name AS item_name, i.slug, i.area FROM reports r JOIN items i ON i.id = r.item_id WHERE r.status = 'open' ORDER BY r.updated_at DESC").all()).results;
+  const open = (await env.DB.prepare("SELECT r.*, i.name AS item_name, i.slug, i.area, i.kind AS item_kind, i.buy_url FROM reports r JOIN items i ON i.id = r.item_id WHERE r.status = 'open' ORDER BY r.updated_at DESC").all()).results;
   const since = new Date(Date.now() - 30 * 86400000).toISOString();
-  const handled = (await env.DB.prepare("SELECT r.*, i.name AS item_name, i.slug FROM reports r JOIN items i ON i.id = r.item_id WHERE r.status = 'handled' AND r.handled_at > ? ORDER BY r.handled_at DESC LIMIT 100").bind(since).all()).results;
+  const handled = (await env.DB.prepare("SELECT r.*, i.name AS item_name, i.slug, i.kind AS item_kind FROM reports r JOIN items i ON i.id = r.item_id WHERE r.status = 'handled' AND r.handled_at > ? ORDER BY r.handled_at DESC LIMIT 100").bind(since).all()).results;
 
-  const card = (r) => `<div class="card${r.kind === "unsafe" ? " danger" : ""}"><h3><a href="/s/${esc(r.slug)}">${esc(r.item_name)}</a> <span class="chip ${r.kind === "unsafe" ? "danger" : "warn"}">${esc(KIND_LABEL[r.kind])}</span></h3>
+  const card = (r) => `<div class="card${r.kind === "unsafe" ? " danger" : ""}"><h3><a href="/s/${esc(r.slug)}">${esc(itemLabel(r.item_name, r.variant))}</a> <span class="chip ${r.kind === "unsafe" ? "danger" : "warn"}">${esc(KIND_LABEL[r.kind])}</span></h3>
 <div class="meta">${esc(r.area || "")}${r.area ? " · " : ""}reported ${esc(ago(r.created_at))}${r.confirmations > 1 ? ` · ${r.confirmations} reports, latest ${esc(ago(r.updated_at))}` : ""}${r.reporter_name ? ` · by ${esc(r.reporter_name)}` : ""}</div>
 ${r.note ? `<pre>${esc(r.note)}</pre>` : ""}${r.photo_key ? `<a href="/photo/${esc(r.photo_key)}" target="_blank"><img src="/photo/${esc(r.photo_key)}" alt="Photo sent with this report" loading="lazy"></a>` : ""}
 ${admin ? `<form method="post" action="/admin/handle" style="margin-top:.6rem"><input type="hidden" name="id" value="${r.id}"><input type="text" name="handled_note" placeholder="Note (optional), e.g. reordered, new blade" maxlength="300"><button class="btn small dark" type="submit">Mark handled</button></form>` : ""}</div>`;
@@ -393,17 +441,48 @@ ${admin ? `<form method="post" action="/admin/handle" style="margin-top:.6rem"><
   const groups = [
     ["Unsafe machines", open.filter((r) => r.kind === "unsafe")],
     ["Machine problems", open.filter((r) => r.kind === "problem")],
-    ["Out", open.filter((r) => r.kind === "out")],
-    ["Running low", open.filter((r) => r.kind === "low")],
   ].filter(([, rs]) => rs.length);
+  const toBuy = open.filter((r) => r.kind === "out" || r.kind === "low");
+  const sorts = new Map((await env.DB.prepare("SELECT id, sort FROM items").all()).results.map((i) => [i.id, i.sort]));
+  toBuy.forEach((r) => (r.item_sort = sorts.get(r.item_id) || 0));
+  sortToBuy(toBuy);
 
   const body = `<h1>Shop dashboard</h1>
 <p class="muted">${open.length ? `${open.length} open report${open.length === 1 ? "" : "s"}.` : "Nothing open. The shop is in good shape."}${admin ? ` Signed in as ${esc(admin)}.` : " Updates every minute."}</p>
+<h2>Shopping list</h2>
+${toBuy.length ? `<p><a class="btn dark" href="/list">Open the shopping list (${toBuy.length})</a></p>${shoppingRows(toBuy, false)}` : "<p>Nothing to buy right now.</p>"}
 ${groups.map(([t, rs]) => `<h2>${t}</h2>${rs.map(card).join("")}`).join("")}
 <details><summary>Handled in the last 30 days (${handled.length})</summary>
-${handled.map((r) => `<div class="card"><h3>${esc(r.item_name)} <span class="chip ok">Handled</span></h3><div class="meta">${esc(KIND_LABEL[r.kind])} · handled ${esc(ago(r.handled_at))}${r.handled_by ? ` by ${esc(r.handled_by)}` : ""}</div>${r.handled_note ? `<pre>${esc(r.handled_note)}</pre>` : ""}</div>`).join("") || "<p>None yet.</p>"}
+${handled.map((r) => `<div class="card"><h3>${esc(itemLabel(r.item_name, r.variant))} <span class="chip ok">${r.item_kind === "supply" ? "Bought" : "Handled"}</span></h3><div class="meta">${esc(KIND_LABEL[r.kind])} · handled ${esc(ago(r.handled_at))}${r.handled_by ? ` by ${esc(r.handled_by)}` : ""}</div>${r.handled_note ? `<pre>${esc(r.handled_note)}</pre>` : ""}</div>`).join("") || "<p>None yet.</p>"}
 </details>`;
   return page("Dashboard", body, { refresh: admin ? 0 : 60 });
+}
+
+function nyDate(iso) {
+  return new Date(iso).toLocaleDateString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" });
+}
+
+function sortToBuy(rows) {
+  return rows.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "out" ? -1 : 1) || (a.item_sort - b.item_sort) || String(a.variant || "").localeCompare(String(b.variant || ""), undefined, { numeric: true }));
+}
+
+// One line per thing to buy. With checkboxes when an admin is using the shopping list.
+function shoppingRows(rows, withChecks) {
+  return `<ul class="buy">${rows.map((r) => `<li><label>${withChecks ? `<input type="checkbox" name="id" value="${r.id}">` : ""}<span><b>${esc(itemLabel(r.item_name, r.variant))}</b> <span class="chip ${r.kind === "out" ? "danger" : "warn"}">${r.kind === "out" ? "Out" : "Low"}</span>
+<span class="meta">${r.confirmations > 1 ? `${r.confirmations} reports` : "1 report"} · since ${esc(nyDate(r.created_at))}${r.area ? ` · ${esc(r.area)}` : ""}</span>${r.note ? `<span class="meta">${esc(r.note)}</span>` : ""}</span></label>${r.buy_url ? `<a class="btn small" href="${esc(r.buy_url)}" target="_blank" rel="noopener">Buy</a>` : ""}</li>`).join("")}</ul>`;
+}
+
+async function shoppingList(request, env, url) {
+  const admin = await currentAdmin(request, env);
+  const rows = sortToBuy((await env.DB.prepare("SELECT r.*, i.name AS item_name, i.slug, i.area, i.buy_url, i.sort AS item_sort FROM reports r JOIN items i ON i.id = r.item_id WHERE r.status = 'open' AND r.kind IN ('low','out')").all()).results);
+  const done = url.searchParams.get("done");
+  const body = `${done ? `<div class="banner">Marked ${esc(done)} bought. Thanks!</div>` : ""}<h1>Shopping list</h1>
+<p class="muted">${rows.length ? `${rows.length} thing${rows.length === 1 ? "" : "s"} to buy, out of stock first.` : "Nothing to buy right now."}</p>
+${!rows.length ? "" : admin ? `<form method="post" action="/admin/bought">${shoppingRows(rows, true)}
+<label>Note (optional)<input type="text" name="handled_note" maxlength="300" placeholder="e.g. Home Depot, $42"></label>
+<button class="btn primary" type="submit">Mark checked items bought</button></form>` : `${shoppingRows(rows, false)}<p class="muted"><a href="/admin">Sign in</a> to check items off as you buy them.</p>`}
+<p><a href="/dashboard">Back to the dashboard</a></p>`;
+  return page("Shopping list", body, { noindex: false });
 }
 
 async function qrSheet(env, url) {
@@ -417,7 +496,7 @@ async function qrSheet(env, url) {
     q.addData(`${BASE}/s/${it.slug}`);
     q.make();
     const svg = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
-    const how = it.kind === "supply" ? "Scan to report low or out" : it.slug === "other" ? "Scan to report any problem in the shop" : "Scan for the manual or to report a problem";
+    const how = it.kind === "supply" && it.options ? `Scan to report low or out. Pick the ${it.slug === "sandpaper" ? "grit" : it.slug === "screws" ? "size" : "type"}.` : it.kind === "supply" ? "Scan to report low or out" : it.slug === "other" ? "Scan to report any problem in the shop" : "Scan for the manual or to report a problem";
     return `<div class="label"><div class="qr">${svg}</div><div><b>${esc(it.name)}</b><div class="how">${how}</div><div class="tag">BKIA Shop · shop.bkindustrial.art</div></div></div>`;
   };
   const tab = (k, t) => `<a href="/qr?f=${k}" class="${f === k ? "on" : ""}">${t}</a>`;
@@ -471,9 +550,10 @@ async function sendAlert(env, reportId) {
   const r = await env.DB.prepare("SELECT r.*, i.name AS item_name, i.slug, i.area FROM reports r JOIN items i ON i.id = r.item_id WHERE r.id = ?").bind(reportId).first();
   if (!r) return;
   const recipients = (await env.DB.prepare("SELECT email FROM alert_recipients").all()).results.map((x) => x.email);
-  const subject = `BKIA shop: ${r.item_name} ${KIND_SENTENCE[r.kind]}`;
+  const label = itemLabel(r.item_name, r.variant);
+  const subject = `BKIA shop: ${label} ${KIND_SENTENCE[r.kind]}`;
   const body = [
-    `${r.item_name} ${KIND_SENTENCE[r.kind]}.`,
+    `${label} ${KIND_SENTENCE[r.kind]}.`,
     "",
     r.area ? `Where: ${r.area}` : null,
     `Reported by: ${r.reporter_name || "(no name given)"}`,
@@ -482,7 +562,7 @@ async function sendAlert(env, reportId) {
     r.note ? `Note:\n${r.note}` : null,
     r.photo_key ? `Photo: ${BASE}/photo/${r.photo_key}` : null,
     "",
-    `Dashboard: ${BASE}/dashboard`,
+    r.kind === "low" || r.kind === "out" ? `Shopping list: ${BASE}/list` : `Dashboard: ${BASE}/dashboard`,
     `Item page: ${BASE}/s/${r.slug}`,
     "",
     `You get this because your address is on the BKIA Shop alert list. Change it at ${BASE}/admin`,
@@ -567,12 +647,12 @@ async function adminPage(request, env, url) {
   const itemForm = (it) => `<form method="post" action="/admin/item">${it ? `<input type="hidden" name="id" value="${it.id}">` : ""}
 ${field(it, "name", "Name")}${field(it, "slug", "Label code (part of the QR link; changing it breaks printed labels)")}
 <label>Kind<select name="kind"><option value="machine"${it && it.kind === "machine" ? " selected" : ""}>Machine</option><option value="supply"${it && it.kind === "supply" ? " selected" : ""}>Supply</option></select></label>
-${field(it, "area", "Area")}${field(it, "make", "Make")}${field(it, "model", "Model")}${field(it, "manual_url", "Manual link", "url")}${field(it, "info_url", "Safety & how-to link", "url")}
+${field(it, "area", "Area")}${field(it, "make", "Make")}${field(it, "model", "Model")}${field(it, "buy_url", "Where to buy (link)", "url")}<label>Choices people pick from, one per line (e.g. sizes or grits)<textarea name="options">${esc(it ? it.options ?? "" : "")}</textarea></label>${field(it, "manual_url", "Manual link", "url")}${field(it, "info_url", "Safety & how-to link", "url")}
 <label>Notes<textarea name="notes">${esc(it ? it.notes ?? "" : "")}</textarea></label>${field(it, "sort", "Sort order", "number")}
 <label><input type="checkbox" name="active" value="1"${!it || it.active ? " checked" : ""}> Active (shows in lists and QR sheet)</label>
 <button class="btn small dark" type="submit">${it ? "Save" : "Add item"}</button>${it ? ` <a class="btn small" href="/qr?slug=${esc(it.slug)}">Print label</a>` : ""}</form>`;
   const body = `${saved}<h1>Admin</h1><p class="muted">Signed in as ${esc(admin)}. <form method="post" action="/admin/logout" style="display:inline"><button class="btn small" type="submit">Sign out</button></form></p>
-<p><a href="/dashboard">Dashboard</a> (mark reports handled there) · <a href="/qr">Print QR labels</a></p>
+<p><a href="/list">Shopping list</a> (check off what you bought) · <a href="/dashboard">Dashboard</a> (mark machine problems handled) · <a href="/qr">Print QR labels</a></p>
 <h2>Alert emails</h2><p class="muted">Every new report emails these addresses. An address must be verified in BKIA's Cloudflare Email Routing before it receives mail.</p>
 <table class="admin">${recips.map((r) => `<tr><td>${esc(r.email)}</td><td><form method="post" action="/admin/recipient-remove"><input type="hidden" name="email" value="${esc(r.email)}"><button class="btn small" type="submit">Remove</button></form></td></tr>`).join("")}</table>
 <form method="post" action="/admin/recipient-add"><label>Add an alert email<input type="email" name="email" required></label><button class="btn small dark" type="submit">Add</button></form>
@@ -604,6 +684,14 @@ async function adminAction(request, env, path) {
       await env.DB.prepare("UPDATE reports SET status = 'handled', handled_at = ?, handled_by = ?, handled_note = ? WHERE id = ? AND status = 'open'").bind(nowIso(), admin, note, id).run();
       return redirect("/dashboard");
     }
+    case "/admin/bought": {
+      const ids = form.getAll("id").map((x) => parseInt(x, 10)).filter((x) => x > 0);
+      const note = String(form.get("handled_note") || "").trim().slice(0, 300) || "Bought";
+      for (const id of ids) {
+        await env.DB.prepare("UPDATE reports SET status = 'handled', handled_at = ?, handled_by = ?, handled_note = ? WHERE id = ? AND status = 'open' AND kind IN ('low','out')").bind(nowIso(), admin, note, id).run();
+      }
+      return redirect(`/list${ids.length ? `?done=${ids.length}` : ""}`);
+    }
     case "/admin/recipient-add":
       if (validEmail) await env.DB.prepare("INSERT OR IGNORE INTO alert_recipients (email) VALUES (?)").bind(email).run();
       return redirect("/admin?ok=1");
@@ -634,12 +722,14 @@ async function adminAction(request, env, path) {
         String(form.get("model") || "").trim() || null,
         cleanUrl(form.get("manual_url")), cleanUrl(form.get("info_url")),
         String(form.get("notes") || "").trim() || null,
+        cleanUrl(form.get("buy_url")),
+        String(form.get("options") || "").split(/\r?\n/).map((o) => o.trim()).filter(Boolean).join("\n") || null,
         form.get("active") ? 1 : 0,
         parseInt(form.get("sort") || "0", 10) || 0];
       if (id) {
-        await env.DB.prepare("UPDATE items SET slug=?, name=?, kind=?, area=?, make=?, model=?, manual_url=?, info_url=?, notes=?, active=?, sort=? WHERE id=?").bind(...vals, id).run();
+        await env.DB.prepare("UPDATE items SET slug=?, name=?, kind=?, area=?, make=?, model=?, manual_url=?, info_url=?, notes=?, buy_url=?, options=?, active=?, sort=? WHERE id=?").bind(...vals, id).run();
       } else {
-        await env.DB.prepare("INSERT INTO items (slug, name, kind, area, make, model, manual_url, info_url, notes, active, sort) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(...vals).run();
+        await env.DB.prepare("INSERT INTO items (slug, name, kind, area, make, model, manual_url, info_url, notes, buy_url, options, active, sort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(...vals).run();
       }
       return redirect("/admin?ok=1");
     }
