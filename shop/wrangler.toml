@@ -1,0 +1,21 @@
+# BKIA Shop — https://shop.bkindustrial.art
+name = "bkia-shop"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+routes = [{ pattern = "shop.bkindustrial.art", custom_domain = true }]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "bkia-shop"
+database_id = "270baebb-2146-436b-8bae-4ca3cbc032fe"
+
+[[kv_namespaces]]
+binding = "PHOTOS"
+id = "ad659b207981450681381f1086ee3283"
+
+[[send_email]]
+name = "MAILER"
+
+[observability]
+enabled = true
