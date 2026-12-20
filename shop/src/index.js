@@ -6,6 +6,8 @@ import qrcode from "qrcode-generator";
 
 const BASE = "https://shop.bkindustrial.art";
 const FROM = "shop-alerts@bkindustrial.art";
+// Mail to this address goes to everyone on the shop_inbox list (see the email handler below).
+const SHOP_INBOX = "shop@bkindustrial.art";
 const SESSION_COOKIE = "bkia_shop_session";
 const RATE_LIMIT = 30; // reports or bumps per 10 minutes, shop-wide
 const MAX_PHOTO = 8 * 1024 * 1024;
@@ -25,6 +27,22 @@ const KIND_SENTENCE = {
 const SEVERITY = { low: 1, out: 2, problem: 1, unsafe: 2 };
 
 export default {
+  // Email Routing sends shop@bkindustrial.art here; forward it to the shop_inbox list.
+  async email(message, env, ctx) {
+    const to = await shopInbox(env);
+    if (!to.length) {
+      message.setReject("No one is set up to receive this address.");
+      return;
+    }
+    for (const addr of to) {
+      try {
+        await message.forward(addr);
+      } catch (e) {
+        console.log("forward failed", addr, String(e));
+      }
+    }
+  },
+
   async fetch(request, env, ctx) {
     try {
       return await route(request, env, ctx);
@@ -435,14 +453,18 @@ function mime(to, subject, body) {
   ].join("\r\n");
 }
 
-async function sendMail(env, to, subject, body) {
+async function sendMail(env, to, subject, body, headerTo = to) {
   try {
-    await env.MAILER.send(new EmailMessage(FROM, to, mime(to, subject, body)));
+    await env.MAILER.send(new EmailMessage(FROM, to, mime(headerTo, subject, body)));
     return true;
   } catch (e) {
     console.log("send failed", to, String(e));
     return false;
   }
+}
+
+async function shopInbox(env) {
+  return (await env.DB.prepare("SELECT email FROM shop_inbox ORDER BY email").all()).results.map((x) => x.email);
 }
 
 async function sendAlert(env, reportId) {
@@ -465,7 +487,17 @@ async function sendAlert(env, reportId) {
     "",
     `You get this because your address is on the BKIA Shop alert list. Change it at ${BASE}/admin`,
   ].filter((l) => l !== null).join("\n");
-  for (const to of recipients) await sendMail(env, to, subject, body);
+  // Cloudflare only sends to verified addresses, so mail for shop@ goes straight to its forward list,
+  // with shop@ in the To header.
+  const sent = new Set();
+  for (const to of recipients) {
+    const targets = to === SHOP_INBOX ? await shopInbox(env) : [to];
+    for (const t of targets) {
+      if (sent.has(t)) continue;
+      sent.add(t);
+      await sendMail(env, t, subject, body, to);
+    }
+  }
 }
 
 // ---------- admin ----------
@@ -529,6 +561,7 @@ async function adminPage(request, env, url) {
   const items = (await env.DB.prepare("SELECT * FROM items ORDER BY active DESC, sort, name").all()).results;
   const recips = (await env.DB.prepare("SELECT email FROM alert_recipients ORDER BY email").all()).results;
   const admins = (await env.DB.prepare("SELECT email FROM admin_emails ORDER BY email").all()).results;
+  const inbox = await shopInbox(env);
   const saved = url.searchParams.get("ok") ? `<div class="banner">Saved.</div>` : "";
   const field = (it, k, label, type = "text") => `<label>${label}<input type="${type}" name="${k}" value="${esc(it ? it[k] ?? "" : "")}"></label>`;
   const itemForm = (it) => `<form method="post" action="/admin/item">${it ? `<input type="hidden" name="id" value="${it.id}">` : ""}
@@ -543,6 +576,9 @@ ${field(it, "area", "Area")}${field(it, "make", "Make")}${field(it, "model", "Mo
 <h2>Alert emails</h2><p class="muted">Every new report emails these addresses. An address must be verified in BKIA's Cloudflare Email Routing before it receives mail.</p>
 <table class="admin">${recips.map((r) => `<tr><td>${esc(r.email)}</td><td><form method="post" action="/admin/recipient-remove"><input type="hidden" name="email" value="${esc(r.email)}"><button class="btn small" type="submit">Remove</button></form></td></tr>`).join("")}</table>
 <form method="post" action="/admin/recipient-add"><label>Add an alert email<input type="email" name="email" required></label><button class="btn small dark" type="submit">Add</button></form>
+<h2>${SHOP_INBOX}</h2><p class="muted">Mail to ${SHOP_INBOX}, including shop alerts sent there, goes to these addresses. Each must be verified in BKIA's Cloudflare Email Routing.</p>
+<table class="admin">${inbox.map((e) => `<tr><td>${esc(e)}</td><td><form method="post" action="/admin/inbox-remove"><input type="hidden" name="email" value="${esc(e)}"><button class="btn small" type="submit">Remove</button></form></td></tr>`).join("")}</table>
+<form method="post" action="/admin/inbox-add"><label>Add an address<input type="email" name="email" required></label><button class="btn small dark" type="submit">Add</button></form>
 <h2>Admins</h2><p class="muted">Admins sign in with an emailed link, so they also need a verified address.</p>
 <table class="admin">${admins.map((r) => `<tr><td>${esc(r.email)}</td><td>${r.email === admin ? "you" : `<form method="post" action="/admin/admin-remove"><input type="hidden" name="email" value="${esc(r.email)}"><button class="btn small" type="submit">Remove</button></form>`}</td></tr>`).join("")}</table>
 <form method="post" action="/admin/admin-add"><label>Add an admin<input type="email" name="email" required></label><button class="btn small dark" type="submit">Add</button></form>
@@ -576,6 +612,12 @@ async function adminAction(request, env, path) {
       return redirect("/admin?ok=1");
     case "/admin/admin-add":
       if (validEmail) await env.DB.prepare("INSERT OR IGNORE INTO admin_emails (email) VALUES (?)").bind(email).run();
+      return redirect("/admin?ok=1");
+    case "/admin/inbox-add":
+      if (validEmail) await env.DB.prepare("INSERT OR IGNORE INTO shop_inbox (email) VALUES (?)").bind(email).run();
+      return redirect("/admin?ok=1");
+    case "/admin/inbox-remove":
+      await env.DB.prepare("DELETE FROM shop_inbox WHERE email = ?").bind(email).run();
       return redirect("/admin?ok=1");
     case "/admin/admin-remove":
       if (email !== admin) await env.DB.prepare("DELETE FROM admin_emails WHERE email = ?").bind(email).run();
