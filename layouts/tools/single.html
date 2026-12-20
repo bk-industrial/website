@@ -1,0 +1,11 @@
+{{ define "main" }}
+<content>
+  {{ .Content }}
+</content>
+{{ if ne .File.BaseFileName "laser-settings" }}
+<blockquote class="shop-report">
+  <p><strong>Problem with this machine?</strong> Scan the QR code on it, or
+  <a href="https://shop.bkindustrial.art/s/{{ .File.BaseFileName }}">report it or open the manual on BKIA Shop</a>.</p>
+</blockquote>
+{{ end }}
+{{ end }}
