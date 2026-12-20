@@ -39,6 +39,12 @@ CREATE TABLE IF NOT EXISTS alert_recipients (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
+-- Where mail to shop@bkindustrial.art is forwarded.
+CREATE TABLE IF NOT EXISTS shop_inbox (
+  email TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
 CREATE TABLE IF NOT EXISTS admin_emails (
   email TEXT PRIMARY KEY,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))

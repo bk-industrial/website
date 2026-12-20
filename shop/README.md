@@ -19,6 +19,9 @@ A Cloudflare Worker (`src/index.js`) on the `shop.bkindustrial.art` custom domai
 - **Email Routing** `send_email` binding: alerts and sign-in links come from
   `shop-alerts@bkindustrial.art`. Cloudflare only delivers to addresses verified in the
   bkindustrial.art Email Routing settings, so every alert email and admin must be verified there.
+- **shop@bkindustrial.art**: an Email Routing rule sends this address to the worker's `email`
+  handler, which forwards to the `shop_inbox` list (editable in Admin). Alerts addressed to
+  shop@ are delivered straight to that list.
 
 Pushes to `main` that touch `shop/` deploy through Cloudflare Workers Builds
 (root directory `shop`, `npm ci`, `npx wrangler deploy`). The Hugo site deploys separately
