@@ -56,7 +56,8 @@ export function periodsWithData(d) {
   for (const e of d.expected) s.add(e.period);
   for (const l of d.ledger) if (["dues", "dues_offset", "landlord_invoice", "landlord_payment", "deposit_in", "deposit_refund"].includes(l.kind)) s.add(l.period);
   for (const r of d.sheet) if (r.period && r.kind !== "internal") s.add(r.period);
-  return [...s].filter(validPeriod).sort();
+  const first = d.expected.length ? d.expected.map((e) => e.period).sort()[0] : null;
+  return [...s].filter(validPeriod).filter((p) => !first || p >= first).sort();
 }
 // Latest period with expected rows that isn't in the future; else the latest one; else this month.
 export function defaultPeriod(d, today = nyDate()) {
@@ -93,6 +94,7 @@ export function duesFor(d, period, today = nyDate()) {
     if (!ids.has(m.id)) continue;
     const e = exp.get(m.id);
     const p = pay.filter((x) => x.member_id === m.id);
+    if (m.status === "left" && !p.length && !(e && e.cents)) continue; // former members with nothing this month
     const cr = credits.filter((x) => x.member_id === m.id);
     const cash = sum(p.filter((x) => x.kind === "dues"));
     const received = sum(p) + sum(cr);
