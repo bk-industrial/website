@@ -137,17 +137,22 @@ export function landlordFor(d) {
 export function depositsFor(d) {
   const ins = d.ledger.filter((l) => l.kind === "deposit_in"), outs = d.ledger.filter((l) => l.kind === "deposit_refund");
   const rows = [];
+  let held = 0;
   for (const m of d.members) {
     const i = ins.filter((x) => x.member_id === m.id), o = outs.filter((x) => x.member_id === m.id);
     if (!i.length && !o.length && !m.deposit_cents) continue;
-    const held = sum(i) - sum(o);
     const flags = [];
-    if ((m.deposit_cents || 0) !== held && !(m.status === "left" && held === 0)) flags.push(["Roster says " + money(m.deposit_cents || 0), "bad"]);
-    if ((m.status === "left" || m.status === "leaving") && held > 0) flags.push([m.status === "left" ? "Left — deposit still held" : "Leaving — refund due", "warn"]);
-    rows.push({ member: m, roster: m.deposit_cents, in: sum(i), refunds: sum(o), held, flags, inferred: [...i, ...o].some((x) => x.confidence === "inferred"), personal: [...i, ...o].some((x) => x.personal) });
+    // Deposits paid before the ledger starts have no record here: use the roster amount (it already reflects refunds).
+    const rosterOnly = !i.length;
+    const h = rosterOnly ? (m.deposit_cents || 0) : sum(i) - sum(o);
+    if (rosterOnly && h > 0) flags.push(["Paid before June 2026 · roster amount", "mute"]);
+    if (!rosterOnly && (m.deposit_cents || 0) !== h && !(m.status === "left" && h === 0)) flags.push(["Roster says " + money(m.deposit_cents || 0), "bad"]);
+    if ((m.status === "left" || m.status === "leaving") && h > 0) flags.push([m.status === "left" ? "Left — deposit still held" : "Leaving — refund due", "warn"]);
+    held += h;
+    rows.push({ member: m, roster: m.deposit_cents, in: sum(i), refunds: sum(o), held: h, rosterOnly, flags, inferred: [...i, ...o].some((x) => x.confidence === "inferred"), personal: [...i, ...o].some((x) => x.personal) });
   }
   const unmatched = [...ins, ...outs].filter((x) => !x.member_id);
-  return { rows, unmatched, held: sum(ins) - sum(outs) };
+  return { rows, unmatched, held };
 }
 
 // ---------- vs sheet ----------
@@ -222,7 +227,7 @@ export async function overviewPage(env, user, url) {
     tile("Missing", money(t.missing), t.missingCount ? `${t.missingCount} member${t.missingCount === 1 ? "" : "s"}` : "nobody", t.missingCount ? "bad" : "ok", `/dues?m=${m}`),
     tile("Unverified (direct ACH)", money(t.unverified), t.unverifiedCount ? `${t.unverifiedCount} — no record yet` : "none", t.unverifiedCount ? "info" : "", `/dues?m=${m}`),
     tile("Landlord: billed / paid", `${money(land.invoiced)} / ${money(land.paid)}`, `${land.paidPersonal ? `${money(land.paidPersonal)} from personal · ` : ""}${land.balance > 0 ? `${money(land.balance)} unpaid` : land.balance < 0 ? `${money(-land.balance)} overpaid` : "settled"}`, land.balance > 0 ? "warn" : "", "/landlord"),
-    tile("Deposits held", money(dep.held), `${dep.rows.filter((r) => r.flags.length).length} to check`, dep.rows.some((r) => r.flags.length) ? "warn" : "", "/deposits"),
+    tile("Deposits held", money(dep.held), `${dep.rows.filter((r) => r.flags.some((f) => f[1] !== "mute")).length} to check`, dep.rows.some((r) => r.flags.some((f) => f[1] !== "mute")) ? "warn" : "", "/deposits"),
     (() => { const f = fundFor(d, m); return tile("BKIA Fund", money(f.net), `flex in ${money(f.flexIn)} · out ${money(f.out)}`, f.net < 0 ? "bad" : "ok", "/fund"); })(),
     tile("Owed to members", owed === null ? "—" : money(owed.cents), owed === null ? "" : owed.count ? `${owed.count} member${owed.count === 1 ? " has" : "s have"} a credit` : "no credits", owed && owed.cents ? "warn" : "", "/expenses"),
     tile("Expenses to review", String(review ? review.n : 0), review && review.n ? "waiting for you" : "queue is empty", review && review.n ? "warn" : "ok", "/expenses"),
