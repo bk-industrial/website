@@ -1,0 +1,44 @@
+# BKIA Finances
+
+https://finances.bkindustrial.art — private finances dashboard for Brooklyn Industrial Arts.
+Everything is behind an emailed sign-in link. Admins see everything; members see only their own
+balance and expenses. No member data lives in this repo: it is all in D1.
+
+It keeps its own ledger, built from sources (bank payment alerts, landlord invoices, receipts,
+member replies), and checks it against the board's shared sheet (the Cost Log), so anyone can
+see where the two agree before relying on either.
+
+- `/` overview · `/dues` per member · `/landlord` invoices vs payments · `/deposits` · `/fund`
+  (flex dues pay the rent gap, electricity, internet and shop costs) · `/compare` vs the sheet ·
+  `/ledger` · `/members` · `/import`
+- `/expenses` review queue for receipts members forward to **expenses@bkindustrial.art** or
+  upload on `/me/expenses`. Known, verified senders with a readable total under the limit are
+  approved automatically and credited against what they owe; everything else waits for an admin.
+- `/invoices` the monthly member invoice (rules editable on `/invoices/rules`). The worker never
+  sends it: it is put in a draft for a person to send.
+
+## How it runs
+
+Cloudflare Worker `bkia-finances` (`src/index.js`) on the custom domain:
+
+- **D1** `bkia-finances` (`schema.sql`)
+- **KV** `bkia-finances-receipts` for receipt files
+- **send_email** for sign-in links only, from `finances@bkindustrial.art`
+- **Email Routing** rule: `expenses@bkindustrial.art` → this worker's `email` handler
+- **Cron** every 15 minutes: applies `staged_imports`, recomputes member invoices
+
+Monthly updates arrive as JSON (format in `src/import.js`) either pasted on `/import` or inserted
+into the `staged_imports` table through the D1 API, which the cron applies.
+
+Pushes to `main` that touch `finances/` deploy through Cloudflare Workers Builds
+(root `finances`, `npx wrangler@4 deploy`).
+
+## Tests
+
+No npm installs needed. Node 22:
+
+```
+node --test test/*.test.mjs
+```
+
+Tests use `test/d1shim.mjs` (D1 on `node:sqlite`) and invented data only.
