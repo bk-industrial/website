@@ -192,11 +192,11 @@ test("dashboard numbers: dues, landlord, deposits keep personal separate", async
   const land = landlordFor(d).find((x) => x.period === "2026-11");
   assert.equal(land.invoiced, 530000); assert.equal(land.paid, 530000); assert.equal(land.paidPersonal, 530000); assert.equal(land.late.length, 1);
   const dep = depositsFor(d);
-  assert.equal(dep.held, 105000);
+  assert.equal(dep.held, 145000); // A 750 + C 300 from the ledger, B 400 from the roster (paid before the ledger starts)
   const c = dep.rows.find((r) => r.member.name === "Test Member C");
   assert.ok(c.flags.some((f) => /Left/.test(f[0])));
   const b = dep.rows.find((r) => r.member.name === "Test Member B");
-  assert.ok(b.flags.some((f) => /Roster/.test(f[0])));
+  assert.ok(b.flags.some((f) => /roster amount/.test(f[0])));
 });
 
 test("compare vs sheet: agree, differ, only-in-sheet, only-in-dashboard", async () => {
