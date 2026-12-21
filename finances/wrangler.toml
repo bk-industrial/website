@@ -1,0 +1,25 @@
+# BKIA Finances — https://finances.bkindustrial.art (private: everything behind sign-in)
+name = "bkia-finances"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+routes = [{ pattern = "finances.bkindustrial.art", custom_domain = true }]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "bkia-finances"
+database_id = "61642094-6f7d-425a-a609-9d0301712ded"
+
+# Receipt files (photos, PDFs) for expenses. Private; served only to signed-in owners/admins.
+[[kv_namespaces]]
+binding = "RECEIPTS"
+id = "535676e3f87e4c61a1f74421493635ed"
+
+[[send_email]]
+name = "MAILER"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[observability]
+enabled = true

@@ -1,0 +1,243 @@
+// Shared helpers for BKIA Finances. Both src/index.js and the expenses/invoices modules use these.
+// Privacy: never console.log member names, emails, amounts or payloads. Log only counts and error classes.
+
+export const BASE = "https://finances.bkindustrial.art";
+export const FROM = "finances@bkindustrial.art";
+export const SESSION_COOKIE = "bkia_fin_session";
+
+export function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+// cents -> "$1,234.56" (negative -> "-$12.00")
+export function money(cents) {
+  if (cents === null || cents === undefined || cents === "") return "";
+  const n = Number(cents);
+  const s = (Math.abs(n) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return (n < 0 ? "-$" : "$") + s;
+}
+// "1,234.56" | "$750" | 750 -> cents; null when unreadable
+export function toCents(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const n = typeof v === "number" ? v : Number(String(v).replace(/[$,\s]/g, ""));
+  return Number.isFinite(n) ? Math.round(n * 100) : null;
+}
+export function nowIso() { return new Date().toISOString(); }
+export function nyDate(d = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}
+export function periodOf(dateStr) { return String(dateStr).slice(0, 7); }
+export function addMonths(period, n) {
+  const [y, m] = period.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+export function periodLabel(period) {
+  const [y, m] = period.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, 15)).toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+export function validPeriod(p) { return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(p || "")); }
+export function validDate(d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d || "")); }
+
+export async function sha256hex(s) {
+  const buf = await crypto.subtle.digest("SHA-256", typeof s === "string" ? new TextEncoder().encode(s) : s);
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+export function randomToken() {
+  const b = new Uint8Array(32);
+  crypto.getRandomValues(b);
+  return [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+export function redirect(to, headers = {}) {
+  return new Response(null, { status: 303, headers: { location: to, ...headers } });
+}
+// POSTs must come from our own pages.
+export function sameOrigin(request) {
+  const own = new URL(request.url).origin;
+  const o = request.headers.get("origin");
+  if (o) return o === BASE || o === own;
+  const r = request.headers.get("referer");
+  return !!r && (r.startsWith(BASE + "/") || r.startsWith(own + "/"));
+}
+// Text fields of a form post (files are left in the FormData; use request.formData() yourself for uploads).
+export async function form(request) {
+  const f = await request.formData();
+  const o = {};
+  for (const [k, v] of f.entries()) if (typeof v === "string") o[k] = v.trim();
+  return o;
+}
+
+// Signed-in user: { email, role: 'admin'|'member', memberId } or null.
+export async function currentUser(request, env) {
+  const cookie = request.headers.get("cookie") || "";
+  const m = cookie.match(new RegExp(`${SESSION_COOKIE}=([a-f0-9]{64})`));
+  if (!m) return null;
+  const s = await env.DB.prepare("SELECT email, role, member_id FROM sessions WHERE token_hash = ? AND expires_at > ?").bind(await sha256hex(m[1]), Date.now()).first();
+  if (!s) return null;
+  if (s.role === "admin") {
+    const a = await env.DB.prepare("SELECT email FROM admin_emails WHERE email = ?").bind(s.email).first();
+    if (!a) return null;
+  } else {
+    const mem = await env.DB.prepare("SELECT id FROM members WHERE id = ? AND status != 'left'").bind(s.member_id).first();
+    if (!mem) return null;
+  }
+  return { email: s.email, role: s.role, memberId: s.member_id ?? null };
+}
+
+// Find a member by email (primary or extra), name, short name or payment alias. Case-insensitive.
+export async function findMember(env, key) {
+  if (!key) return null;
+  const k = String(key).trim().toLowerCase();
+  if (!k) return null;
+  const rows = (await env.DB.prepare("SELECT id, name, short, email, emails_extra, aliases FROM members").all()).results;
+  for (const r of rows) {
+    const keys = [r.name, r.short, r.email, ...(r.emails_extra || "").split("\n"), ...(r.aliases || "").split("\n")]
+      .map((x) => String(x || "").trim().toLowerCase()).filter(Boolean);
+    if (keys.includes(k)) return r;
+  }
+  return null;
+}
+// Member whose sign-in/receipt email is exactly this address (primary or extra). Null otherwise.
+export async function memberByEmail(env, email) {
+  const e = String(email || "").trim().toLowerCase();
+  if (!e) return null;
+  const rows = (await env.DB.prepare("SELECT id, name, email, emails_extra, status FROM members WHERE status != 'left'").all()).results;
+  return rows.find((r) => [r.email, ...(r.emails_extra || "").split("\n")].map((x) => String(x || "").trim().toLowerCase()).includes(e)) || null;
+}
+
+let _EmailMessage = null;
+async function emailMessageClass(env) {
+  if (env.__EmailMessage) return env.__EmailMessage; // tests
+  if (!_EmailMessage) _EmailMessage = (await import("cloudflare:email")).EmailMessage;
+  return _EmailMessage;
+}
+function b64(s) {
+  const bytes = new TextEncoder().encode(s);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+function mime(to, subject, body) {
+  const enc = b64(body).replace(/.{1,76}/g, (m) => m + "\r\n");
+  return [
+    `From: BKIA Finances <${FROM}>`,
+    `To: <${to}>`,
+    `Subject: =?UTF-8?B?${b64(subject)}?=`,
+    `Message-ID: <${crypto.randomUUID()}@bkindustrial.art>`,
+    `Date: ${new Date().toUTCString()}`,
+    "MIME-Version: 1.0",
+    'Content-Type: text/plain; charset="utf-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    enc,
+  ].join("\r\n");
+}
+
+export async function sendMail(env, to, subject, body) {
+  try {
+    const EM = await emailMessageClass(env);
+    await env.MAILER.send(new EM(FROM, to, mime(to, subject, body)));
+    return true;
+  } catch (e) {
+    console.log("send failed", e && e.name ? e.name : "error");
+    return false;
+  }
+}
+
+export const CSS = `
+:root{--paper:#f5f1e7;--paper-deep:#e9e1d1;--ink:#18201e;--muted:#56605a;--signal:#c94732;--signal-dark:#9d321f;--danger:#a3161a;--warn:#b86e00;--ok:#2f6b3a}
+*{box-sizing:border-box}
+html{background:var(--paper)}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.45}
+.wrap{width:min(100% - 2rem,44rem);margin:0 auto}
+header.top{border-bottom:2px solid var(--ink);padding:.9rem 0;margin-bottom:1.4rem}
+header.top .wrap{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:.6rem;color:var(--ink);text-decoration:none}
+.mark{background:var(--signal);color:var(--paper);font-weight:700;font-size:.75rem;letter-spacing:.08em;padding:.45rem .5rem}
+.brand b{display:block;font-size:1.05rem;line-height:1.1}
+.brand small{display:block;color:var(--muted);font-size:.78rem}
+nav a{color:var(--ink);font-weight:700;font-size:.9rem;margin-left:1rem}
+h1{font-size:2rem;line-height:1.1;margin:.2rem 0 .4rem}
+h2{font-size:1.2rem;margin:2rem 0 .6rem;text-transform:uppercase;letter-spacing:.04em}
+a{color:var(--ink);text-decoration-color:var(--signal);text-underline-offset:3px}
+.muted{color:var(--muted)}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:64px;padding:.9rem 1rem;margin:.6rem 0;border:2px solid var(--ink);background:var(--paper);color:var(--ink);font:inherit;font-weight:700;font-size:1.15rem;text-decoration:none;cursor:pointer;text-align:center}
+.btn.primary{background:var(--signal);border-color:var(--signal-dark);color:#fff}
+.btn.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+.btn.dark{background:var(--ink);color:var(--paper)}
+.btn.small{min-height:44px;font-size:.95rem;width:auto;display:inline-flex;margin:.2rem .4rem .2rem 0;padding:.4rem .8rem}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}
+.row2 .btn{margin:.3rem 0}
+.banner{padding:1rem 1.1rem;margin:0 0 1rem;border-left:.4rem solid var(--signal);background:var(--paper-deep)}
+.banner.danger{border-color:var(--danger);background:#f6dcd8}
+.chip{display:inline-block;font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding:.15rem .45rem;margin-left:.4rem;vertical-align:middle;border:1px solid currentColor}
+.chip.danger{color:#fff;background:var(--danger);border-color:var(--danger)}
+.chip.warn{color:var(--warn)}
+.chip.ok{color:var(--ok)}
+ul.items{list-style:none;padding:0;margin:0;border-top:1px solid var(--ink)}
+ul.items li{border-bottom:1px solid var(--ink)}
+ul.items a{display:flex;justify-content:space-between;align-items:center;gap:.6rem;padding:.85rem .2rem;text-decoration:none;min-height:56px}
+ul.items .area{color:var(--muted);font-size:.85rem}
+input[type=text],input[type=email],input[type=url],input[type=number],textarea,select{width:100%;font:inherit;padding:.7rem;border:2px solid var(--ink);background:#fffdf8;color:var(--ink);border-radius:0}
+textarea{min-height:6rem}
+label{display:block;font-weight:700;margin:1rem 0 .3rem}
+.card{border:2px solid var(--ink);background:#fffdf8;padding:.9rem 1rem;margin:.7rem 0}
+.card.danger{border-color:var(--danger)}
+.card h3{margin:0 0 .25rem;font-size:1.1rem}
+.card .meta{color:var(--muted);font-size:.88rem}
+.card pre{white-space:pre-wrap;font-family:inherit;margin:.5rem 0 0}
+.card img{max-width:180px;max-height:180px;display:block;margin-top:.5rem;border:1px solid var(--ink)}
+.search{margin:.4rem 0 1rem}
+ul.buy{list-style:none;padding:0;margin:0 0 1rem;border-top:1px solid var(--ink)}
+ul.buy li{display:flex;align-items:center;justify-content:space-between;gap:.6rem;border-bottom:1px solid var(--ink);padding:.7rem .1rem}
+ul.buy label{display:flex;gap:.8rem;align-items:flex-start;margin:0;font-weight:400;flex:1}
+ul.buy input[type=checkbox]{width:28px;height:28px;flex:none;margin-top:.1rem;accent-color:var(--signal)}
+ul.buy .meta{display:block;color:var(--muted);font-size:.85rem;white-space:pre-wrap}
+footer.bottom{border-top:2px solid var(--ink);margin-top:3rem;padding:1rem 0 2rem;font-size:.85rem;color:var(--muted)}
+table.admin{width:100%;border-collapse:collapse;font-size:.9rem}
+table.admin td,table.admin th{border-bottom:1px solid var(--ink);padding:.4rem;text-align:left;vertical-align:top}
+details{margin:.6rem 0}
+summary{cursor:pointer;font-weight:700}
+.tabs a{margin-right:1rem;font-weight:700}
+.tabs a.on{text-decoration:underline;text-decoration-thickness:3px}
+.labels{display:grid;grid-template-columns:1fr 1fr;gap:.25in}
+.label{border:1.5px dashed var(--ink);padding:.2in;display:flex;gap:.2in;align-items:center;break-inside:avoid;page-break-inside:avoid;background:#fff}
+.label .qr{width:1.6in;height:1.6in;flex:none}
+.label .qr svg{width:100%;height:100%}
+.label b{font-size:1.15rem;display:block;line-height:1.15}
+.label .how{font-size:.85rem;margin-top:.3rem}
+.label .tag{font-size:.7rem;margin-top:.4rem;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+@media print{header.top,footer.bottom,.noprint{display:none!important}body,html{background:#fff}.wrap{width:100%}.label{border-color:#999}@page{size:letter;margin:.4in}}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.6rem;margin:1rem 0}
+.tile{border:2px solid var(--ink);padding:.7rem;background:#fff}.tile b{display:block;font-size:1.4rem}.tile small{color:var(--muted)}
+table.t{width:100%;border-collapse:collapse;font-size:.9rem;margin:.6rem 0}
+table.t td,table.t th{border-bottom:1px solid #ccc;padding:.35rem .4rem;text-align:left;vertical-align:top}
+table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.badge{display:inline-block;padding:.05rem .4rem;border:1px solid var(--ink);font-size:.75rem;white-space:nowrap}
+.ok{background:#d9f2d9}.warn{background:#fff1c2}.bad{background:#ffd6d6}.info{background:#e3ecff}.mute{background:#eee}
+nav.sub{display:flex;flex-wrap:wrap;gap:.3rem .8rem;margin:.5rem 0 1rem}
+pre.inv{white-space:pre-wrap;border:1px solid #ccc;padding:.7rem;background:#fff;font-size:.85rem}
+body.wide .wrap{width:min(100% - 2rem,72rem)}
+.scroll{overflow-x:auto}
+a.tile{display:block;color:inherit;text-decoration:none}a.tile:hover{outline:2px solid var(--signal)}
+input[type=date],input[type=month],input[type=search]{font:inherit;padding:.55rem;border:2px solid var(--ink);background:#fffdf8;color:var(--ink);border-radius:0}
+form.inline{display:flex;flex-wrap:wrap;gap:.5rem;align-items:flex-end;margin:.5rem 0}form.inline label{margin:0;font-size:.85rem}form.inline select,form.inline input{width:auto}
+`;
+
+export function layout(title, body, user, opts = {}) {
+  const adminNav = `<a href="/">Overview</a><a href="/dues">Dues</a><a href="/landlord">Landlord</a><a href="/deposits">Deposits</a><a href="/fund">Fund</a><a href="/expenses">Expenses</a><a href="/invoices">Member invoice</a><a href="/compare">vs Sheet</a><a href="/ledger">Ledger</a><a href="/members">Members</a><a href="/import">Import</a><a href="/admin">Admin</a>`;
+  const memberNav = `<a href="/me">My balance</a><a href="/me/expenses">My expenses</a>`;
+  const nav = !user ? "" : user.role === "admin" ? adminNav : memberNav;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)} · BKIA Finances</title><meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="https://bkindustrial.art/images/favicon.png">
+<style>${CSS}</style></head><body${opts.wide ? ' class="wide"' : ""}>
+<header class="top"><div class="wrap"><a class="brand" href="/"><span class="mark">BIA</span><span><b>BKIA Finances</b><small>Private · Brooklyn Industrial Arts</small></span></a>
+${user ? `<form method="post" action="/logout" style="display:inline"><button class="btn small" type="submit">Sign out</button></form>` : ""}</div></header>
+<main class="wrap">${user ? `<nav class="sub">${nav}</nav>` : ""}${body}</main>
+<footer class="bottom"><div class="wrap">${user ? `Signed in as ${esc(user.email)}` : "Private. Sign in to continue."}</div></footer>
+</body></html>`;
+  return new Response(html, {
+    status: opts.status || 200,
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store", "x-robots-tag": "noindex, nofollow", "referrer-policy": "same-origin", "x-frame-options": "DENY", ...(opts.headers || {}) },
+  });
+}
