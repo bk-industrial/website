@@ -269,7 +269,7 @@ async function home(env, url) {
   const machines = items.filter((i) => i.kind === "machine");
   const supplies = items.filter((i) => i.kind === "supply");
   const body = `<h1>See something low or broken?</h1>
-<p>Scan the QR code on it, or pick it here. Two taps and the admins get an email.</p>
+<p>Scan the QR code on it, or pick it here. The Shop Manager will be notified.</p>
 <input class="search" type="text" id="q" placeholder="Search machines and supplies" aria-label="Search">
 <h2>Machines</h2><ul class="items">${machines.map(li).join("")}</ul>
 <h2>Supplies</h2><ul class="items">${supplies.map(li).join("")}</ul>
@@ -358,7 +358,7 @@ async function thanks(env, slug, url) {
   const item = await getItem(env, slug, true);
   const bumped = url.searchParams.get("b") === "1";
   const v = url.searchParams.get("v");
-  return page("Thanks", `<h1>Thanks!</h1><p>${bumped ? "That was already reported, so we added your +1 and your note." : "The admins have been notified."}</p>
+  return page("Thanks", `<h1>Thanks!</h1><p>${bumped ? "That was already reported, so we added your +1 and your note." : "The Shop Manager has been notified."}</p>
 ${v ? `<a class="btn primary" href="/s/${esc(slug)}">Report another ${esc(item ? item.name.toLowerCase() : "one")}</a>` : `<a class="btn" href="/s/${esc(slug)}">Back to ${esc(item ? item.name : "the item")}</a>`}<a class="btn" href="/">Report something else</a>`);
 }
 
@@ -381,7 +381,7 @@ async function submitReport(request, env, ctx, slug) {
   const since = new Date(Date.now() - 10 * 60 * 1000).toISOString();
   const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE updated_at > ?").bind(since).first();
   if (recent.n >= RATE_LIMIT) {
-    return page("Try again soon", `<h1>Too many reports right now</h1><p>Please try again in a few minutes, or tell an admin in person.</p><a class="btn" href="/s/${esc(slug)}">Back</a>`, { status: 429 });
+    return page("Try again soon", `<h1>Too many reports right now</h1><p>Please try again in a few minutes, or tell a board member in person.</p><a class="btn" href="/s/${esc(slug)}">Back</a>`, { status: 429 });
   }
 
   let photoKey = null;
