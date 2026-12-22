@@ -329,33 +329,67 @@ ${section("Dues by member", c.items.dues)}${section("Landlord bills (invoice · 
 // Gabe's rule (Dec 21, 2026): flex members' dues are the BKIA Fund. The fund pays the gap between rent and
 // the full members' $750s, electricity, internet (dues offsets) and shop costs (member expense credits and
 // shop purchases). None of it is paid back to Gabe.
+// It follows the shared sheet's method: a month's fund covers shop purchases made from the 3rd of the
+// month before to the 2nd of the month (the Cost Split period), and electricity from that month's invoices.
+export function costSplitPeriod(date) {
+  const day = Number(String(date).slice(8, 10));
+  const p = String(date).slice(0, 7);
+  return day <= 2 ? p : addMonths(p, 1);
+}
+
 export function fundFor(d, period) {
   const isFlex = (id) => { const m = d.byId.get(id); return m && (m.type === "flex" || m.type === "flex_laser"); };
   const isFull = (id) => { const m = d.byId.get(id); return m && m.type === "full"; };
   const L = d.ledger.filter((l) => l.period === period);
-  const flexIn = sum(L.filter((l) => l.kind === "dues" && isFlex(l.member_id)));
+  const flexRows = L.filter((l) => l.kind === "dues" && isFlex(l.member_id));
+  const flexIn = sum(flexRows);
   const rent = sum(L.filter((l) => l.kind === "landlord_invoice" && l.line === "rent"));
   const electricity = sum(L.filter((l) => l.kind === "landlord_invoice" && l.line !== "rent"));
   const fullCharges = sum(d.expected.filter((e) => e.period === period && isFull(e.member_id)));
   const rentGap = rent ? rent - fullCharges : 0;
   const internet = sum(L.filter((l) => l.kind === "dues_offset"));
   const memberCredits = sum(L.filter((l) => l.kind === "expense" && l.account === "member_paid"));
-  const shopPurchases = sum(L.filter((l) => l.kind === "expense" && l.account !== "member_paid"));
+  const purchases = d.ledger.filter((l) => l.kind === "expense" && l.account !== "member_paid" && costSplitPeriod(l.txn_date) === period);
+  const shopPurchases = sum(purchases);
   const out = rentGap + electricity + internet + memberCredits + shopPurchases;
-  return { period, flexIn, rent, fullCharges, rentGap, electricity, internet, memberCredits, shopPurchases, out, net: flexIn - out };
+  // The sheet's own fund rows for the same month: Bookkeeping (in) and BKIA Fund -> Gabe (out).
+  const S = d.sheet.filter((r) => r.period === period);
+  const sheetIn = sum(S.filter((r) => /^bkia fund$/i.test(String(r.to_party || "").trim())), (r) => Math.abs(r.cents));
+  const sheetOut = sum(S.filter((r) => /^bkia fund$/i.test(String(r.from_party || "").trim())), (r) => Math.abs(r.cents));
+  // Flex members whose received dues differ from what the sheet booked for them.
+  const flexDiffs = [];
+  const sheetFlex = S.filter((r) => r.kind === "dues" && r.member_id && isFlex(r.member_id));
+  for (const id of new Set([...flexRows.map((x) => x.member_id), ...sheetFlex.map((r) => r.member_id)])) {
+    const a = sum(flexRows.filter((x) => x.member_id === id)), b = sum(sheetFlex.filter((r) => r.member_id === id), (r) => Math.abs(r.cents));
+    if (a !== b) flexDiffs.push({ member: d.byId.get(id), dash: a, sheet: b });
+  }
+  return { period, flexIn, rent, fullCharges, rentGap, electricity, internet, memberCredits, purchases, shopPurchases, out, net: flexIn - out,
+    sheetIn, sheetOut, sheetNet: sheetIn - sheetOut, sheetHas: sheetIn + sheetOut > 0, flexDiffs };
 }
 
 export async function fundPage(env, user) {
   const d = await loadData(env);
+  const opening = await env.DB.prepare("SELECT value FROM settings WHERE key = 'fund_opening'").first();
+  const op = opening ? JSON.parse(opening.value) : null; // { cents, as_of, note }
   const periods = periodsWithData(d);
-  let running = 0;
-  const rows = periods.map((p) => { const f = fundFor(d, p); running += f.net; return { ...f, running }; });
-  const tr = rows.slice().reverse().map((f) => `<tr><td><a href="/?m=${f.period}">${esc(periodLabel(f.period))}</a></td>${n(f.flexIn)}${n(f.rentGap)}${n(f.electricity)}${n(f.internet)}${n(f.memberCredits)}${n(f.shopPurchases)}<td class="n">${badge(money(f.net), f.net < 0 ? "bad" : "ok")}</td>${n(f.running)}</tr>`).join("");
+  let running = op ? op.cents : 0, sheetRunning = op ? op.cents : 0;
+  const rows = periods.map((p) => { const f = fundFor(d, p); running += f.net; sheetRunning += f.sheetNet; return { ...f, running, sheetRunning }; });
+  const tr = rows.slice().reverse().map((f) => {
+    const diff = f.net - f.sheetNet;
+    return `<tr><td><a href="/?m=${f.period}">${esc(periodLabel(f.period))}</a></td>${n(f.flexIn)}${n(f.rentGap)}${n(f.electricity + f.internet)}${n(f.memberCredits)}${n(f.shopPurchases)}<td class="n">${badge(money(f.net), f.net < 0 ? "bad" : "ok")}</td>${n(f.sheetHas ? f.sheetIn : null)}${n(f.sheetHas ? f.sheetOut : null)}<td class="n">${!f.sheetHas ? "—" : diff === 0 ? badge("agrees", "ok") : badge(money(diff), "warn")}</td>${n(f.running)}</tr>`;
+  }).join("");
+  const why = rows.slice().reverse().filter((f) => f.sheetHas && f.net !== f.sheetNet).map((f) => {
+    const items = [];
+    if (f.flexIn !== f.sheetIn) items.push(`Flex dues: ${money(f.flexIn)} received vs ${money(f.sheetIn)} booked in the sheet${f.flexDiffs.length ? ` (${f.flexDiffs.map((x) => `${esc(x.member ? x.member.name : "?")}: ${money(x.dash)} received, ${money(x.sheet)} booked`).join("; ")})` : ""}.`);
+    if (f.out !== f.sheetOut) items.push(`Paid out: ${money(f.out)} here vs ${money(f.sheetOut)} in the sheet${f.purchases.length ? `. Shop purchases counted here: ${f.purchases.map((x) => `${esc(x.counterparty || "?")} ${money(x.cents)} (${esc(x.txn_date)})`).join(", ")}` : ""}${f.memberCredits ? `. Member expense credits here: ${money(f.memberCredits)}` : ""}.`);
+    return `<li><b>${esc(periodLabel(f.period))}</b>: ${items.join(" ")}</li>`;
+  }).join("");
   const last = rows[rows.length - 1];
   const body = `<h1>BKIA Fund</h1>
-<p class="muted">Flex members' dues are the fund. It covers the gap between rent and the full members' $750s, electricity, internet and shop costs. Nothing here is paid back to Gabe.</p>
-${last ? `<div class="tiles">${tile("Fund this month", money(last.net), esc(periodLabel(last.period)), last.net < 0 ? "bad" : "ok")}${tile("Since " + esc(periodLabel(rows[0].period)), money(last.running), "running total", last.running < 0 ? "bad" : "ok")}</div>` : ""}
-<div class="scroll"><table class="t"><thead><tr><th>Month</th><th class="n">Flex dues in</th><th class="n">Rent gap</th><th class="n">Electricity</th><th class="n">Internet</th><th class="n">Member expense credits</th><th class="n">Shop purchases</th><th class="n">Net</th><th class="n">Running</th></tr></thead><tbody>${tr || `<tr><td colspan="9" class="muted">No data yet.</td></tr>`}</tbody></table></div>
-<p class="muted">Rent gap = rent lines on the landlord's invoices minus what full members owe that month (Gabe's own $750 included). Shop purchases are ledger expenses not paid by a member (for example Gabe's orders).</p>`;
+<p class="muted">Flex members' dues are the fund. It covers the gap between rent and the full members' $750s, electricity, internet and shop costs. Nothing here is paid back to Gabe. Months follow the sheet's Cost Split periods (3rd to the 2nd).</p>
+${last ? `<div class="tiles">${tile("Fund balance", money(last.running), op ? `from the sheet's ${money(op.cents)} on ${esc(op.as_of)}` : "since tracking started", last.running < 0 ? "bad" : "ok")}${tile("Sheet's balance", money(last.sheetRunning), "same start, sheet's own fund rows", "")}${tile(esc(periodLabel(last.period)), money(last.net), `sheet ${money(last.sheetNet)}`, last.net === last.sheetNet ? "ok" : "warn")}</div>` : ""}
+<div class="scroll"><table class="t"><thead><tr><th>Month</th><th class="n">Flex dues in</th><th class="n">Rent gap</th><th class="n">Electricity + internet</th><th class="n">Member expense credits</th><th class="n">Shop purchases</th><th class="n">Net</th><th class="n">Sheet in</th><th class="n">Sheet out</th><th class="n">vs sheet</th><th class="n">Balance</th></tr></thead><tbody>${tr || `<tr><td colspan="11" class="muted">No data yet.</td></tr>`}</tbody></table></div>
+${why ? `<h2>Why months differ from the sheet</h2><ul>${why}</ul>` : `<p>${badge("Every month agrees with the sheet", "ok")}</p>`}
+<p class="muted">Rent gap = rent on the landlord's invoices minus what full members owe that month (Gabe's own $750 included). Flex dues in = what the bank alerts show; the sheet books flex dues as they're expected.${op && op.note ? " Opening balance: " + esc(op.note) : ""}</p>`;
   return page("BKIA Fund", body, user, { wide: true });
 }
