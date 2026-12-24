@@ -27,6 +27,8 @@ async function setup(rules) {
   await L(P, "landlord_invoice", { cents: 500000, line: "rent", suite: "332", no: "1001", cp: "Landlord" });
   await L(P, "landlord_invoice", { cents: 350000, line: "rent", suite: "338", no: "1002", cp: "Landlord" });
   await L(P, "landlord_invoice", { cents: 30000, line: "electricity", suite: "332", no: "1001" });
+  await L(P, "landlord_invoice", { cents: 10000, line: "other", suite: "332", no: "1001", note: "Heating Cost" });
+  await L(P, "landlord_invoice", { cents: 10000, line: "other", suite: "338", no: "1002", note: "Heating Cost" });
   await L("2026-12", "landlord_invoice", { cents: 20000, line: "electricity", suite: "332", no: "0999" });
   await L(P, "expense", { member: 1, cents: 6233, cp: "Hardware Store", account: "member_paid" });
   await L(P, "dues_offset", { member: 2, cents: 8099, note: "internet" });
@@ -58,6 +60,7 @@ test("baseline mode (since Jun 2026): $750 each minus receipts and offsets; paus
   assert.match(b, /Please send your payment to the treasurer via Zelle\. .*Please pay by January 1st\./);
   assert.match(b, /Electricity was \$300\.00 this month, 50% more than last month\./);
   assert.match(b, /BKIA Fund covers the other \$6,250\.00/);
+  assert.match(b, /Heat was \$200\.00 this month\. It's paid from the BKIA Fund\./, "heat lines are a Fund cost, not charged to members");
   assert.match(b, /I received receipts from Alpha this month/);
   assert.match(b, /We have 1\.5 flex members that pay \$450\.00 each month\./);
   assert.match(b, /Alpha \.+ \$687\.67 {2}\(\$750\.00 monthly - \$62\.33 shop expenses\)/);
@@ -152,7 +155,7 @@ test("pages: list, detail with email text, json, status, note, rules; members ar
   let r = await route(env, req("GET", "/invoices"));
   let html = await r.text();
   assert.match(html, /January 2027/);
-  assert.match(html, /\$8,500\.00|\$8,800\.00/);
+  assert.match(html, /\$9,000\.00/, "landlord total includes rent, electricity and heat");
   r = await route(env, req("GET", `/invoices/${P}`));
   html = await r.text();
   assert.match(html, /<pre class="inv" id="inv">/);

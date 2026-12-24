@@ -71,9 +71,9 @@ export function classifySheetRow(row, match) {
   const date = normDate(row.date);
   const datePeriod = date ? periodOf(date) : null;
   let m;
-  // Landlord invoice lines: "Invoice 1234 Rent" / "Invoice #1234 Electricity" (dated the 25th, bill next month)
-  if ((m = desc.match(/invoice\s*#?\s*([A-Za-z0-9-]+)\s+(rent|electric\w*)/i)) && (isLandlord(from) || !from)) {
-    return { kind: "landlord_invoice", period: datePeriod ? addMonths(datePeriod, 1) : null, member_id: null, invoice_no: m[1], line: /^rent$/i.test(m[2]) ? "rent" : "electricity" };
+  // Landlord invoice lines: "Invoice 1234 Rent" / "Invoice #1234 Electricity" / "Invoice 1234 Heat" (dated the 25th, bill next month)
+  if ((m = desc.match(/invoice\s*#?\s*([A-Za-z0-9-]+)\s+(rent|electric\w*|heat\w*)/i)) && (isLandlord(from) || !from)) {
+    return { kind: "landlord_invoice", period: datePeriod ? addMonths(datePeriod, 1) : null, member_id: null, invoice_no: m[1], line: /^rent$/i.test(m[2]) ? "rent" : /^heat/i.test(m[2]) ? "other" : "electricity" };
   }
   // "<Month>26 Rent", "Nov26 Rent", "nov 26 rent"
   if ((m = desc.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*'?(\d{2})\s*rent\b/i))) {

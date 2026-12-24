@@ -72,7 +72,7 @@ export async function computeInvoice(env, period) {
   if (!validPeriod(period)) throw new Error("bad period");
   const db = env.DB;
   const rules = await getRules(env);
-  const lines = (await db.prepare("SELECT line, suite, invoice_no, cents FROM ledger WHERE kind = 'landlord_invoice' AND period = ? ORDER BY suite, invoice_no, line").bind(period).all()).results;
+  const lines = (await db.prepare("SELECT line, suite, invoice_no, cents, note FROM ledger WHERE kind = 'landlord_invoice' AND period = ? ORDER BY suite, invoice_no, line").bind(period).all()).results;
   const prevElec = sumBy((await db.prepare("SELECT cents FROM ledger WHERE kind = 'landlord_invoice' AND line = 'electricity' AND period = ?").bind(addMonths(period, -1)).all()).results);
   const rent = sumBy(lines.filter((l) => (l.line || "rent") === "rent"));
   const electricity = sumBy(lines.filter((l) => l.line === "electricity"));
@@ -160,6 +160,14 @@ export function buildBody(rules, d, adminNote = "") {
     }
     notes.push(`${n}. It's paid from the BKIA Fund.`);
   }
+  // Other landlord lines (heat in winter, etc.) are BKIA costs paid from the Fund, like electricity.
+  const others = new Map();
+  for (const l of d.landlord_lines || []) {
+    if (l.line === "rent" || l.line === "electricity") continue;
+    const label = /heat/i.test(l.note || "") ? "Heat" : (String(l.note || "").trim() || "Other landlord charges");
+    others.set(label, (others.get(label) || 0) + l.cents);
+  }
+  for (const [label, cents] of others) if (cents > 0) notes.push(`${label} was ${money(cents)} this month. It's paid from the BKIA Fund.`);
   if (d.rent_cents > 0) {
     if (d.mode === "baseline") notes.push(d.fund_covers_cents > 0 ? `Rent for both suites is ${money(d.rent_cents)}; members pay ${money(d.charges_total_cents)} and the BKIA Fund covers the other ${money(d.fund_covers_cents)}.` : `Rent for both suites is ${money(d.rent_cents)}.`);
     else notes.push(`Rent for both suites is ${money(d.split_total_cents)}, split by space among ${d.members.filter((m) => m.source === "split").length} members.`);

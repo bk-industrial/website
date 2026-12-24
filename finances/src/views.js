@@ -187,7 +187,7 @@ export function compareFor(d, period) {
     group(S.filter((r) => r.kind === "dues"), (r) => memberKey(r, (x) => x.from_party), abs), memberLabel);
   pair("invoices",
     group(L.filter((l) => l.kind === "landlord_invoice"), (r) => `${r.invoice_no || "?"} · ${r.line || "?"}`, (r) => r.cents),
-    group(S.filter((r) => r.kind === "landlord_invoice"), (r) => { const m = String(r.description || "").match(/invoice\s*#?\s*([A-Za-z0-9-]+)\s+(rent|electric)/i); return m ? `${m[1]} · ${/^rent$/i.test(m[2]) ? "rent" : "electricity"}` : "? · ?"; }, abs),
+    group(S.filter((r) => r.kind === "landlord_invoice"), (r) => { const m = String(r.description || "").match(/invoice\s*#?\s*([A-Za-z0-9-]+)\s+(rent|electric|heat)/i); return m ? `${m[1]} · ${/^rent$/i.test(m[2]) ? "rent" : /^heat/i.test(m[2]) ? "other" : "electricity"}` : "? · ?"; }, abs),
     (k) => `Invoice ${k}`);
   const lp = L.filter((l) => l.kind === "landlord_payment"), sp = S.filter((r) => r.kind === "landlord_payment");
   if (lp.length || sp.length) items.payments.push({ key: "total", label: "Paid to landlord (month total)", ledger: lp.length ? sum(lp) : null, sheet: sp.length ? sum(sp, abs) : null, state: cmpState(lp.length ? sum(lp) : null, sp.length ? sum(sp, abs) : null) });
