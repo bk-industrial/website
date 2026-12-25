@@ -20,6 +20,11 @@ database_id = "61642094-6f7d-425a-a609-9d0301712ded"
 binding = "RECEIPTS"
 id = "535676e3f87e4c61a1f74421493635ed"
 
+# Nightly backups (src/records.js): a JSON snapshot of the database each night and a copy of every receipt.
+[[kv_namespaces]]
+binding = "BACKUPS"
+id = "1745f6ca7ad94134b039f664830753fd"
+
 [[send_email]]
 name = "MAILER"
 

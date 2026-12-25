@@ -42,6 +42,7 @@ export function makeKV() {
     async get(k, type) { const e = m.get(k); if (!e) return null; if (type === "arrayBuffer") return e.v instanceof Uint8Array ? e.v.buffer : new TextEncoder().encode(e.v).buffer; return typeof e.v === "string" ? e.v : new TextDecoder().decode(e.v); },
     async getWithMetadata(k, type) { const e = m.get(k); return { value: e ? await this.get(k, type) : null, metadata: e?.meta ?? null }; },
     async delete(k) { m.delete(k); },
+    async list({ prefix = "", cursor } = {}) { const keys = [...m.keys()].filter((k) => k.startsWith(prefix)).sort().map((name) => ({ name })); return { keys, list_complete: true, cursor: undefined }; },
   };
 }
 
@@ -62,5 +63,5 @@ export function decodeMime(raw) {
 // Build an env with all bindings for tests.
 export function makeEnv(schemaPath) {
   const mail = makeMailer();
-  return { DB: makeD1(schemaPath), RECEIPTS: makeKV(), MAILER: mail.binding, __sent: mail.sent };
+  return { DB: makeD1(schemaPath), RECEIPTS: makeKV(), BACKUPS: makeKV(), MAILER: mail.binding, __sent: mail.sent };
 }

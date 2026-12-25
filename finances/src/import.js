@@ -4,6 +4,7 @@
 import { toCents, validPeriod, addMonths, periodOf, nowIso } from "./lib.js";
 import { recomputeInvoices } from "./invoices.js";
 import { plain } from "./text.js";
+import { audit } from "./records.js";
 
 // Problems are reported as "section[row].field: what"; the "what" comes from text.json.
 const W = (key, vars) => plain(`import.errors.${key}`, vars);
@@ -365,6 +366,7 @@ export async function processStaged(env, limit = 5) {
       result = { errors: [W("failed", { name: e && e.name ? e.name : "error" })] };
     }
     await env.DB.prepare("UPDATE staged_imports SET processed_at = ?, result = ? WHERE id = ?").bind(nowIso(), JSON.stringify(result), r.id).run();
+    await audit(env, "system", "import_staged", `staged:${r.id}`, { errors: (result.errors || []).length });
     done++;
   }
   return done;

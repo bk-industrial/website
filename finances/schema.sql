@@ -142,6 +142,17 @@ CREATE TABLE IF NOT EXISTS staged_imports (
 
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 
+-- Who changed or approved what, and when. Written by the app (src/records.js); never edited.
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  actor TEXT NOT NULL,       -- an admin's email, "auto" for the app's own approvals, "system" for scheduled work
+  action TEXT NOT NULL,      -- e.g. expense_approve, ledger_edit (labels in text.json records.actions)
+  target TEXT,               -- e.g. expense:12, ledger:40, member:3, invoice:2027-01
+  detail TEXT                -- JSON: the values, or { field: [before, after] } for edits
+);
+CREATE INDEX IF NOT EXISTS audit_log_target ON audit_log (target, id);
+
 CREATE TABLE IF NOT EXISTS admin_emails (
   email TEXT PRIMARY KEY,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
