@@ -180,6 +180,14 @@
   "name": "Shop vac bags",
   "kind": "supply",
   "area": "Whole shop",
+  "options": "Small Dewalt\nLarge Dewalt",
   "notes": "All shop vacs should have bags."
+ },
+ {
+  "slug": "trash-bags",
+  "name": "Trash Bags",
+  "kind": "supply",
+  "area": "Whole shop",
+  "options": "Kitchen Trash\nShop Trash (Square bins)\nRecycling"
  }
 ]
