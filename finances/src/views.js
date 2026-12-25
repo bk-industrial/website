@@ -220,6 +220,8 @@ export async function overviewPage(env, user, url) {
   const dep = depositsFor(d);
   const cmp = compareFor(d, m);
   const review = await env.DB.prepare("SELECT COUNT(*) AS n FROM expenses WHERE status = 'review'").first();
+  let mailFails = 0;
+  try { mailFails = (await env.DB.prepare("SELECT COUNT(*) AS n FROM mail_failures WHERE at > ?").bind(new Date(Date.now() - 7 * 864e5).toISOString()).first()).n; } catch { mailFails = 0; }
   const owed = await creditsOwed(env, d, m);
   const t = dues.totals;
   const tiles = [
@@ -232,6 +234,7 @@ export async function overviewPage(env, user, url) {
     tile("Deposits held", money(dep.held), `${dep.rows.filter((r) => r.flags.some((f) => f[1] !== "mute")).length} to check`, dep.rows.some((r) => r.flags.some((f) => f[1] !== "mute")) ? "warn" : "", "/deposits"),
     (() => { const f = fundFor(d, m); return tile("BKIA Fund", money(f.net), `flex in ${money(f.flexIn)} · out ${money(f.out)}`, f.net < 0 ? "bad" : "ok", "/fund"); })(),
     tile("Owed to members", owed === null ? "—" : money(owed.cents), owed === null ? "" : owed.count ? `${owed.count} member${owed.count === 1 ? " has" : "s have"} a credit` : "no credits", owed && owed.cents ? "warn" : "", "/expenses"),
+    ...(mailFails ? [tile("Emails not sent", String(mailFails), "in the last 7 days", "bad", "/admin")] : []),
     tile("Expenses to review", String(review ? review.n : 0), review && review.n ? "waiting for you" : "queue is empty", review && review.n ? "warn" : "ok", "/expenses"),
     tile("Sheet agreement", `${cmp.counts.agree} agree · ${cmp.counts.differ + cmp.counts.only_sheet + cmp.counts.only_dash} differ`, cmp.sheetHasPeriod ? (d.syncedAt ? `snapshot ${esc(d.syncedAt.slice(0, 10))}` : "") : "sheet has no rows this month", cmp.counts.differ ? "bad" : cmp.counts.only_sheet + cmp.counts.only_dash ? "warn" : "ok", `/compare?m=${m}`),
   ];

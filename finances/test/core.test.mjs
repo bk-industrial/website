@@ -29,7 +29,7 @@ async function signIn(env, email) {
   const before = env.__sent.length;
   await call(env, "/login", { method: "POST", form: { email } });
   assert.equal(env.__sent.length, before + 1, "a sign-in mail was sent");
-  const text = decodeMime(env.__sent[env.__sent.length - 1].raw);
+  const text = env.__sent[env.__sent.length - 1].text;
   const t = text.match(/verify\?t=([a-f0-9]{64})/)[1];
   const res = await call(env, "/verify", { method: "POST", form: { t } });
   assert.equal(res.status, 303);
@@ -251,7 +251,7 @@ test("sign-in: links, unknown addresses, rate limit, one-time tokens", async () 
   // GET /verify doesn't consume the token
   await call(env, "/login", { method: "POST", form: { email: "Admin@Example.com" } });
   assert.equal(env.__sent.length, 1);
-  const t = decodeMime(env.__sent[0].raw).match(/verify\?t=([a-f0-9]{64})/)[1];
+  const t = env.__sent[0].text.match(/verify\?t=([a-f0-9]{64})/)[1];
   assert.match(await (await call(env, `/verify?t=${t}`)).text(), /<button class="btn primary" type="submit">Sign in/);
   const ok = await call(env, "/verify", { method: "POST", form: { t } });
   assert.equal(ok.headers.get("location"), "/");
@@ -401,4 +401,25 @@ test("big sheet snapshots insert in chunks and duplicate refs in one payload upd
   ] }, "test");
   assert.equal(d.ledger.inserted, 1); assert.equal(d.ledger.updated, 1);
   assert.equal((await env.DB.prepare("SELECT cents FROM ledger WHERE source_ref = 'dup'").first()).cents, 2000);
+});
+
+test("sign-in mail: sent from the mail. subdomain; a refused send shows on /admin, never to the person asking", async () => {
+  const { env } = await setup();
+  await call(env, "/login", { method: "POST", form: { email: "a@example.com" } });
+  const m = env.__sent[env.__sent.length - 1];
+  assert.deepEqual(m.from, { email: "finances@mail.bkindustrial.art", name: "BKIA Finances" });
+  assert.equal(m.to, "a@example.com");
+  assert.equal(m.subject, "Sign in to BKIA Finances");
+  env.MAILER.failWith = "E_RECIPIENT_PLAN_RESTRICTED";
+  const r = await call(env, "/login", { method: "POST", form: { email: "Admin@Example.com" } });
+  assert.match(await r.text(), /If that address belongs to a BKIA member or admin, a sign-in link is on its way/, "same page either way");
+  const f = (await env.DB.prepare("SELECT to_addr, code FROM mail_failures").all()).results;
+  assert.deepEqual(f, [{ to_addr: "admin@example.com", code: "E_RECIPIENT_PLAN_RESTRICTED" }]);
+  env.MAILER.failWith = null;
+  const cookie = await signIn(env, "admin@example.com");
+  const admin = await (await call(env, "/admin", { cookie })).text();
+  assert.match(admin, /Email that didn&#39;t go out|Email that didn't go out/);
+  assert.match(admin, /E_RECIPIENT_PLAN_RESTRICTED/);
+  const home = await (await call(env, "/", { cookie })).text();
+  assert.match(home, /Emails not sent/);
 });

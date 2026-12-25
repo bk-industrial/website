@@ -49,7 +49,8 @@ export function makeKV() {
 export function makeMailer() {
   const sent = [];
   class FakeEmailMessage { constructor(from, to, raw) { this.from = from; this.to = to; this.raw = raw; } }
-  return { sent, EmailMessage: FakeEmailMessage, binding: { async send(msg) { sent.push(msg); } } };
+  const binding = { failWith: null, async send(msg) { if (binding.failWith) { const e = new Error("refused"); e.code = binding.failWith; throw e; } sent.push(msg); } };
+  return { sent, EmailMessage: FakeEmailMessage, binding };
 }
 
 export function decodeMime(raw) {
@@ -61,5 +62,5 @@ export function decodeMime(raw) {
 // Build an env with all bindings for tests.
 export function makeEnv(schemaPath) {
   const mail = makeMailer();
-  return { DB: makeD1(schemaPath), RECEIPTS: makeKV(), MAILER: mail.binding, __EmailMessage: mail.EmailMessage, __sent: mail.sent };
+  return { DB: makeD1(schemaPath), RECEIPTS: makeKV(), MAILER: mail.binding, __sent: mail.sent };
 }

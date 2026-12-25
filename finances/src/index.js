@@ -448,12 +448,16 @@ async function adminPage(env, user, url) {
   const s = new Map((await env.DB.prepare("SELECT key, value FROM settings WHERE key IN ('sheet_synced_at','last_cron_at')").all()).results.map((r) => [r.key, r.value]));
   const counts = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM members) AS members, (SELECT COUNT(*) FROM ledger) AS ledger, (SELECT COUNT(*) FROM sheet_rows) AS sheet, (SELECT COUNT(*) FROM sessions WHERE expires_at > ?) AS sessions").bind(Date.now()).first();
   const msg = { added: "Admin added.", removed: "Admin removed.", self: "You can't remove yourself.", bad: "That email doesn't look right." }[url.searchParams.get("m")] || "";
+  let fails = [];
+  try { fails = (await env.DB.prepare("SELECT at, to_addr, subject, code FROM mail_failures ORDER BY id DESC LIMIT 20").all()).results; } catch { fails = []; }
+  const failHtml = `<h2>Email that didn't go out</h2>${fails.length ? `<p class="muted">Cloudflare refused these, so the person never got the email. The newest 20 are shown.</p><table class="t"><tr><th>When</th><th>To</th><th>What</th><th>Reason</th></tr>${fails.map((f) => `<tr><td>${esc(f.at.slice(0, 16).replace("T", " "))} UTC</td><td>${esc(f.to_addr)}</td><td>${esc(f.subject)}</td><td><code>${esc(f.code)}</code></td></tr>`).join("")}</table>` : `<p class="muted">None. Every sign-in email so far was accepted.</p>`}`;
   const body = `${msg ? `<div class="banner">${esc(msg)}</div>` : ""}<h1>Admin</h1>
 <h2>Admins</h2><p class="muted">Admins see everything. They sign in with an emailed link.</p>
 <table class="t">${admins.map((a) => `<tr><td>${esc(a.email)}</td><td>${a.email === user.email ? badge("you", "info") : `<form method="post" action="/admin/remove" onsubmit="return confirm('Remove this admin?')"><input type="hidden" name="email" value="${esc(a.email)}"><button class="btn small" type="submit">Remove</button></form>`}</td></tr>`).join("")}</table>
 <form method="post" action="/admin/add" class="inline"><label>Add an admin<br><input type="email" name="email" required></label><button class="btn small dark" type="submit">Add</button></form>
 <h2>Status</h2><table class="t"><tr><th>Sheet snapshot taken</th><td>${esc(s.get("sheet_synced_at") || "never")}</td></tr><tr><th>Last scheduled run</th><td>${esc(s.get("last_cron_at") || "never")}</td></tr>
 <tr><th>Members · ledger entries · sheet rows</th><td>${counts.members} · ${counts.ledger} · ${counts.sheet}</td></tr><tr><th>Signed-in sessions</th><td>${counts.sessions}</td></tr></table>
+${failHtml}
 <form method="post" action="/logout"><button class="btn small" type="submit">Sign out</button></form>`;
   return wide("Admin", body, user);
 }
