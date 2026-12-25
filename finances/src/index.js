@@ -10,6 +10,7 @@ import { t, plain, raw } from "./text.js";
 import { applyImport, processStaged, recomputeFor, validateLedgerRow, KINDS, ACCOUNTS, SOURCES, CONFIDENCE, LINES } from "./import.js";
 import { handleExpenseEmail, expensesRoute } from "./expenses.js";
 import { invoicesRoute, recomputeInvoices } from "./invoices.js";
+import { audit, changes, recordsRoute, recordsSection, maybeBackup } from "./records.js";
 import {
   overviewPage, duesPage, landlordPage, depositsPage, comparePage, fundPage, badge, personalBadge, confBadge,
   KIND_LABEL, ACCOUNT_LABEL, PAYS_LABEL, TYPE_LABEL, STATUS_LABEL, SOURCE_LABEL, CONFIDENCE_LABEL, LINE_LABEL, IN_KINDS, OUT_KINDS,
@@ -53,6 +54,7 @@ export default {
         env.DB.prepare("INSERT INTO settings (key, value) VALUES ('last_cron_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(nowIso()),
       ]);
     } catch (e) { console.log("cleanup failed", errName(e)); }
+    try { await maybeBackup(env); } catch (e) { console.log("backup failed", errName(e)); }
     if (staged) console.log("staged imports processed", staged);
   },
 
@@ -105,6 +107,10 @@ async function route(request, env, ctx) {
 
   // ---- admin pages
   if (user.role !== "admin") return redirect("/me");
+  if (path.startsWith("/admin/") || path === "/settings/auto-approve") {
+    const r = await recordsRoute(request, env, user, path);
+    if (r) return r;
+  }
   let m;
   if (method === "GET") {
     if (path === "/") return overviewPage(env, user, url);
@@ -289,6 +295,7 @@ async function ledgerSave(request, env, user, id) {
     const r = await env.DB.prepare(`INSERT INTO ledger (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")}) RETURNING id`).bind(...cols.map((c) => row[c])).first();
     newId = r.id;
   }
+  await audit(env, user.email, existing ? "ledger_edit" : "ledger_add", `ledger:${newId}`, existing ? changes(existing, row, cols) : Object.fromEntries(cols.filter((c) => row[c] !== null && row[c] !== undefined).map((c) => [c, row[c]])));
   const bills = [row.kind === "landlord_invoice" ? row.period : null, existing && existing.kind === "landlord_invoice" ? existing.period : null].filter(Boolean);
   await recomputeFor(env, bills);
   return redirect(`/ledger?m=${row.period}&saved=${newId}`);
@@ -300,6 +307,7 @@ async function ledgerDelete(request, env, user, id) {
   if (!row) return notFound(user);
   if (row.expense_id || f.confirm !== "yes") return redirect(`/ledger/${id}`);
   await env.DB.prepare("DELETE FROM ledger WHERE id = ?").bind(id).run();
+  await audit(env, user.email, "ledger_delete", `ledger:${id}`, Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null)));
   if (row.kind === "landlord_invoice") await recomputeFor(env, [row.period]);
   return redirect(`/ledger?m=${row.period}`);
 }
@@ -333,7 +341,7 @@ function memberFields(x) {
 <button class="btn small primary" type="submit">${F("save")}</button></form>`;
 }
 
-async function memberCreate(request, env) {
+async function memberCreate(request, env, user) {
   const f = await form(request);
   const name = String(f.name || "").slice(0, 120);
   const dues = toCents(f.dues);
@@ -342,6 +350,7 @@ async function memberCreate(request, env) {
   const exists = await env.DB.prepare("SELECT id FROM members WHERE lower(name) = lower(?)").bind(name).first();
   if (exists) return redirect("/members?e=name");
   const r = await env.DB.prepare("INSERT INTO members (name, type, dues_cents) VALUES (?,?,?) RETURNING id").bind(name, type, dues).first();
+  await audit(env, user.email, "member_add", `member:${r.id}`, { name, type, dues_cents: dues });
   return redirect(`/members/${r.id}`);
 }
 
@@ -389,6 +398,9 @@ async function memberSave(request, env, user, id) {
     .bind(name, f.short || null, email || null, (lines(f.emails_extra) || "").toLowerCase() || null, lines(f.aliases), pick("type", Object.keys(TYPE_LABEL), x.type), dues,
       pick("pays_by", Object.keys(PAYS_LABEL), x.pays_by), pick("status", Object.keys(STATUS_LABEL), x.status), deposit, weight, f.notes ? f.notes.slice(0, 2000) : null,
       Number.isInteger(Number(f.sort)) ? Number(f.sort) : x.sort, nowIso(), id).run();
+  const y = await env.DB.prepare("SELECT * FROM members WHERE id = ?").bind(id).first();
+  const diff = changes(x, y, ["name", "short", "email", "emails_extra", "aliases", "type", "dues_cents", "pays_by", "status", "deposit_cents", "split_weight", "notes", "sort"]);
+  if (Object.keys(diff).length) await audit(env, user.email, "member_edit", `member:${id}`, diff);
   return redirect(`/members/${id}?ok=1`);
 }
 
@@ -396,6 +408,7 @@ async function expectedSet(request, env, user, id) {
   const f = await form(request);
   if (!(await env.DB.prepare("SELECT id FROM members WHERE id = ?").bind(id).first())) return notFound(user);
   if (!validPeriod(f.period)) return redirect(`/members/${id}?e=1`);
+  const was = await env.DB.prepare("SELECT cents, note FROM expected WHERE member_id = ? AND period = ?").bind(id, f.period).first();
   if (!f.amount) {
     await env.DB.prepare("DELETE FROM expected WHERE member_id = ? AND period = ?").bind(id, f.period).run();
   } else {
@@ -404,6 +417,7 @@ async function expectedSet(request, env, user, id) {
     await env.DB.prepare("INSERT INTO expected (member_id, period, cents, note) VALUES (?,?,?,?) ON CONFLICT(member_id, period) DO UPDATE SET cents = excluded.cents, note = excluded.note")
       .bind(id, f.period, c, f.note ? f.note.slice(0, 300) : null).run();
   }
+  await audit(env, user.email, "expected_set", `member:${id}`, { period: f.period, cents: [was ? was.cents : null, f.amount ? toCents(f.amount) : null], note: f.note || undefined });
   await recomputeFor(env, [], [f.period]);
   return redirect(`/members/${id}?ok=1`);
 }
@@ -419,6 +433,7 @@ async function expectedFill(request, env, user, id) {
     ? "INSERT INTO expected (member_id, period, cents) VALUES (?,?,?) ON CONFLICT(member_id, period) DO UPDATE SET cents = excluded.cents"
     : "INSERT OR IGNORE INTO expected (member_id, period, cents) VALUES (?,?,?)";
   await env.DB.batch(periods.map((p) => env.DB.prepare(sql).bind(id, p, x.dues_cents)));
+  await audit(env, user.email, "expected_fill", `member:${id}`, { from: f.from, to: f.to, cents: x.dues_cents, overwrite: f.overwrite === "1" });
   await recomputeFor(env, [], periods);
   return redirect(`/members/${id}?ok=1`);
 }
@@ -469,6 +484,7 @@ async function importPost(request, env, user) {
     let payload;
     try { payload = JSON.parse(text); } catch { payload = undefined; }
     result = payload === undefined ? { errors: [plain("import.errors.not_json")] } : await applyImport(env, payload, "paste");
+    if (payload !== undefined) await audit(env, user.email, "import", null, { summary: summaryLine(result) });
   }
   return importPage(env, user, new URL(request.url), result);
 }
@@ -483,7 +499,7 @@ async function adminPage(env, user, url) {
   const admins = (await env.DB.prepare("SELECT email FROM admin_emails ORDER BY email").all()).results;
   const s = new Map((await env.DB.prepare("SELECT key, value FROM settings WHERE key IN ('sheet_synced_at','last_cron_at')").all()).results.map((r) => [r.key, r.value]));
   const counts = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM members) AS members, (SELECT COUNT(*) FROM ledger) AS ledger, (SELECT COUNT(*) FROM sheet_rows) AS sheet, (SELECT COUNT(*) FROM sessions WHERE expires_at > ?) AS sessions").bind(Date.now()).first();
-  const msgKey = { added: "admin.added", removed: "admin.removed", self: "admin.self", bad: "admin.bad_email" }[url.searchParams.get("m")];
+  const msgKey = { added: "admin.added", removed: "admin.removed", self: "admin.self", bad: "admin.bad_email", backup: "records.backup_done" }[url.searchParams.get("m")];
   let fails = [];
   try { fails = (await env.DB.prepare("SELECT at, to_addr, subject, code FROM mail_failures ORDER BY id DESC LIMIT 20").all()).results; } catch { fails = []; }
   const failHtml = `<h2>${t("admin.mail_heading")}</h2>${fails.length ? `<p class="muted">${t("admin.mail_help")}</p>${table(`<tr><th>${t("admin.col_when")}</th><th>${t("admin.col_to")}</th><th>${t("admin.col_what")}</th><th>${t("admin.col_reason")}</th></tr>${fails.map((f) => `<tr><td>${t("admin.utc", { time: f.at.slice(0, 16).replace("T", " ") })}</td><td>${esc(f.to_addr)}</td><td>${esc(f.subject)}</td><td><code>${esc(f.code)}</code></td></tr>`).join("")}`)}` : `<p class="muted">${t("admin.mail_none")}</p>`}`;
@@ -495,15 +511,17 @@ ${table(admins.map((a) => `<tr><td>${esc(a.email)}</td><td>${a.email === user.em
 <form method="post" action="/admin/add" class="inline"><label>${t("admin.add_label")}<br><input type="email" name="email" required></label><button class="btn small dark" type="submit">${t("admin.add")}</button></form>
 <h2>${t("admin.status")}</h2>${table(`${row("admin.sheet_taken", esc(s.get("sheet_synced_at") || plain("admin.never")))}${row("admin.last_run", esc(s.get("last_cron_at") || plain("admin.never")))}
 ${row("admin.counts", t("admin.counts_value", { members: counts.members, ledger: counts.ledger, sheet: counts.sheet }))}${row("admin.sessions", String(counts.sessions))}`)}
-${failHtml}`;
+${failHtml}
+${await recordsSection(env)}`;
   return wide(plain("admin.title"), body, user);
 }
 
-async function adminAdd(request, env) {
+async function adminAdd(request, env, user) {
   const f = await form(request);
   const email = String(f.email || "").toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return redirect("/admin?m=bad");
-  await env.DB.prepare("INSERT OR IGNORE INTO admin_emails (email) VALUES (?)").bind(email).run();
+  const r = await env.DB.prepare("INSERT OR IGNORE INTO admin_emails (email) VALUES (?)").bind(email).run();
+  if (r.meta && r.meta.changes) await audit(env, user.email, "admin_add", email, null);
   return redirect("/admin?m=added");
 }
 
@@ -515,5 +533,6 @@ async function adminRemove(request, env, user) {
     env.DB.prepare("DELETE FROM admin_emails WHERE email = ?").bind(email),
     env.DB.prepare("DELETE FROM sessions WHERE email = ? AND role = 'admin'").bind(email),
   ]);
+  await audit(env, user.email, "admin_remove", email, null);
   return redirect("/admin?m=removed");
 }

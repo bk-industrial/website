@@ -8,6 +8,7 @@ import { t, plain, attr, tGroup, raw } from "./text.js";
 // The email's fixed sentences are in text.json under invoice_email; the board's own settings stay on /invoices/rules.
 const E = (key, vars) => plain(`invoice_email.${key}`, vars);
 import { memberBalance } from "./expenses.js";
+import { audit, changes } from "./records.js";
 
 // Defaults hold no member data. Real values (pay-to line, list address, offsets) are set on /invoices/rules.
 export const DEFAULT_RULES = Object.freeze({
@@ -375,7 +376,9 @@ export async function invoicesRoute(request, env, ctx, user, url) {
     try { parsed = JSON.parse(o.rules || "{}"); } catch { return rulesPage(user, await getRules(env), null, plain("invoices.errors.bad_json"), o.rules); }
     const v = validateRules(parsed);
     if (v.error) return rulesPage(user, await getRules(env), null, v.error, o.rules);
+    const before = (await storedRules(env)) || {};
     await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('invoice_rules', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(parsed)).run();
+    await audit(env, user.email, "invoice_rules", "settings", changes(before, parsed, [...new Set([...Object.keys(before), ...Object.keys(parsed)])]));
     const open = (await env.DB.prepare("SELECT period FROM member_invoices WHERE status = 'computed' ORDER BY period").all()).results;
     for (const r of open) await storeInvoice(env, r.period);
     return redirect("/invoices/rules");
@@ -400,16 +403,18 @@ export async function invoicesRoute(request, env, ctx, user, url) {
   if (m && method === "POST" && validPeriod(m[1])) {
     const p = m[1];
     const o = await form(request);
-    if (m[2] === "recompute") { await storeInvoice(env, p, { force: true }); return redirect(`/invoices/${p}`); }
+    if (m[2] === "recompute") { await storeInvoice(env, p, { force: true }); await audit(env, user.email, "invoice_recompute", `invoice:${p}`, null); return redirect(`/invoices/${p}`); }
     const row = await env.DB.prepare("SELECT status FROM member_invoices WHERE period = ?").bind(p).first();
     if (!row) return redirect(`/invoices/${p}`);
     if (m[2] === "status") {
       if (!["computed", "drafted", "sent"].includes(o.status)) return redirect(`/invoices/${p}`);
       await env.DB.prepare("UPDATE member_invoices SET status = ?, drafted_at = CASE WHEN ? = 'drafted' THEN ? WHEN ? = 'computed' THEN NULL ELSE drafted_at END WHERE period = ?")
         .bind(o.status, o.status, nowIso(), o.status, p).run();
+      await audit(env, user.email, "invoice_status", `invoice:${p}`, { status: [row.status, o.status] });
       return redirect(`/invoices/${p}`);
     }
     await env.DB.prepare("UPDATE member_invoices SET note = ? WHERE period = ?").bind((o.note || "").slice(0, 2000) || null, p).run();
+    await audit(env, user.email, "invoice_note", `invoice:${p}`, { note: (o.note || "").slice(0, 2000) || null });
     if (row.status === "computed") await storeInvoice(env, p);
     return redirect(`/invoices/${p}`);
   }

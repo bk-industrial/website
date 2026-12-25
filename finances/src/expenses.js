@@ -6,6 +6,7 @@ import {
   esc, money, toCents, nowIso, nyDate, periodOf, addMonths, periodLabel, validPeriod, validDate,
   randomToken, redirect, sameOrigin, form, memberByEmail, layout, table,
 } from "./lib.js";
+import { audit, changes, autoApproveSettings, autoApproveForm } from "./records.js";
 import { t, plain, attr, tGroup, raw } from "./text.js";
 import { recomputeInvoices } from "./invoices.js";
 
@@ -17,16 +18,8 @@ export const CATEGORIES = tGroup("labels.category");
 const R = (key, vars) => plain(`expenses.reasons.${key}`, vars);
 
 // ---------------------------------------------------------------- settings
-async function getSetting(env, key) {
-  const r = await env.DB.prepare("SELECT value FROM settings WHERE key = ?").bind(key).first();
-  return r ? r.value : null;
-}
-async function autoApproveConfig(env) {
-  const on = (await getSetting(env, "auto_approve")) !== "0";
-  const maxRaw = await getSetting(env, "auto_approve_max_cents");
-  const max = maxRaw !== null && /^\d+$/.test(String(maxRaw).trim()) ? Number(maxRaw) : 50000;
-  return { on, max };
-}
+// Expenses up to the limit (default $100, changeable on the Expenses page) are credited without waiting for an admin.
+const autoApproveConfig = autoApproveSettings;
 
 // ---------------------------------------------------------------- byte / text helpers
 function bytesToBinary(u8) {
@@ -472,6 +465,9 @@ export async function approveExpense(env, id, { by, memberId, cents, category, p
       ON CONFLICT(source_ref) DO UPDATE SET txn_date = excluded.txn_date, period = excluded.period, member_id = excluded.member_id,
         counterparty = excluded.counterparty, cents = excluded.cents, note = excluded.note, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`)
     .bind(date, p, mid, (vendor ?? e.vendor) || null, c, `expense:${id}`, id, desc).run();
+  const after = { member_id: mid, cents: c, category: cat, period: p, purchase_date: date, vendor: (vendor ?? e.vendor) || null };
+  const diff = changes(e.status === "approved" ? e : null, after, Object.keys(after));
+  await audit(env, by || "auto", e.status === "approved" ? "expense_edit" : "expense_approve", `expense:${id}`, e.status === "approved" ? diff : { ...after, note: note || undefined });
   await recomputeIfOpen(env, [p, old?.period]);
   return p;
 }
@@ -479,12 +475,14 @@ export async function rejectExpense(env, id, { by, note } = {}) {
   const old = await env.DB.prepare("SELECT period FROM ledger WHERE source_ref = ?").bind(`expense:${id}`).first();
   await env.DB.prepare("DELETE FROM ledger WHERE source_ref = ?").bind(`expense:${id}`).run();
   await env.DB.prepare("UPDATE expenses SET status = 'rejected', decided_by = ?, decided_at = ?, decision_note = ? WHERE id = ?").bind(by || null, nowIso(), note || null, id).run();
+  await audit(env, by, "expense_reject", `expense:${id}`, note ? { note } : null);
   await recomputeIfOpen(env, [old?.period]);
 }
-async function reopenExpense(env, id) {
+async function reopenExpense(env, id, by) {
   const old = await env.DB.prepare("SELECT period FROM ledger WHERE source_ref = ?").bind(`expense:${id}`).first();
   await env.DB.prepare("DELETE FROM ledger WHERE source_ref = ?").bind(`expense:${id}`).run();
   await env.DB.prepare("UPDATE expenses SET status = 'review', review_reason = COALESCE(review_reason, ?), decided_by = NULL, decided_at = NULL WHERE id = ?").bind(R("reopened"), id).run();
+  await audit(env, by, "expense_reopen", `expense:${id}`, null);
   await recomputeIfOpen(env, [old?.period]);
 }
 
@@ -538,6 +536,7 @@ export async function handleExpenseEmail(message, env, ctx) {
         VALUES (?, 'email', ?, ?, ?, ?, ?, ?, ?, ?, 'review', ?, ?)`)
       .bind(member?.id ?? null, fromAddr || null, verified ? 1 : 0, a.subject || null, a.vendor || null, a.description || null, a.purchaseDate, cents, a.category, reason, a.text.slice(0, BODY_TEXT_CAP)).run();
     const id = r.meta.last_row_id;
+    await audit(env, fromAddr || "email", "expense_received", `expense:${id}`, { via: "email", cents, files: keep.length, waits: d.status !== "approved" ? reason : undefined });
     for (const f of keep) {
       try { await storeFile(env, id, { filename: f.filename, contentType: f.contentType, bytes: binaryToBytes(f.data) }); }
       catch (e) { console.log("receipt file store failed", e && e.name ? e.name : "error"); }
@@ -728,6 +727,7 @@ async function submitUpload(request, env, user, asAdmin) {
       VALUES (?, ?, ?, 1, NULL, ?, ?, ?, ?, ?, 'review')`)
     .bind(memberId, asAdmin ? "admin" : "upload", user.email, o.vendor.slice(0, 120), o.description.slice(0, 300), date || nyDate(), cents, category).run();
   const id = r.meta.last_row_id;
+  await audit(env, user.email, "expense_received", `expense:${id}`, { via: asAdmin ? "admin" : "upload", cents, member_id: memberId });
   if (file) {
     try { await storeFile(env, id, { filename: String(file.name || "").replace(/[\\/\x00-\x1f]/g, "_").slice(0, 200), contentType: guessType(file.type || "", file.name || ""), bytes: new Uint8Array(await file.arrayBuffer()) }); }
     catch (e) { console.log("receipt upload store failed", e && e.name ? e.name : "error"); }
@@ -806,6 +806,7 @@ async function adminExpenses(env, user, url) {
   const cfg = await autoApproveConfig(env);
   return layout(plain("expenses.title"), `<h1>${t("expenses.title")}</h1>
 <p class="muted">${t(cfg.on ? "expenses.auto_on" : "expenses.auto_off", { amount: money(cfg.max) })}</p>
+${autoApproveForm(cfg, url.searchParams.get("auto"))}
 <h2>${t("expenses.waiting", { count: queue.length })}</h2>${cards.join("") || `<p class="muted">${t("expenses.caught_up")}</p>`}
 <h2>${t("expenses.credits_heading")}</h2>${totTbl}
 <h2>${t("upload.record_title")}</h2><details><summary>${t("expenses.record_summary")}</summary>${uploadForm(user, { action: "/expenses/new", members })}</details>
@@ -823,7 +824,8 @@ async function adminExpenseDetail(env, user, id) {
   const decided = !e.decided_by ? "" : e.decided_by === "auto" ? t("expenses.decided_auto", { when }) : e.decision_note ? t("expenses.decided_note", { who: e.decided_by, when, note: e.decision_note }) : t("expenses.decided", { who: e.decided_by, when });
   return layout(plain("expenses.detail_title", { id }), `<p class="back"><a href="/expenses">${t("common.back_to", { page: plain("expenses.title") })}</a></p>${expenseCard(e, files.get(id), members, names.get(e.member_id), await creditPeriod(env, e.purchase_date))}
 ${led ? `<p class="muted">${t("expenses.ledger_line", { id: led.id, amount: money(led.cents), month: periodLabel(led.period) })}</p>` : ""}
-${decided ? `<p class="muted">${decided}</p>` : ""}`, user);
+${decided ? `<p class="muted">${decided}</p>` : ""}
+<p><a href="/admin/history?target=expense:${id}">${t("records.history_link_item")}</a></p>`, user);
 }
 
 async function adminDecision(request, env, user, id, action) {
@@ -832,7 +834,7 @@ async function adminDecision(request, env, user, id, action) {
   if (!e) return notFound(user);
   const o = await form(request);
   if (action === "reject") { await rejectExpense(env, id, { by: user.email, note: (o.note || "").slice(0, 300) }); return redirect(`/expenses#e${id}`); }
-  if (action === "reopen") { await reopenExpense(env, id); return redirect(`/expenses/${id}`); }
+  if (action === "reopen") { await reopenExpense(env, id, user.email); return redirect(`/expenses/${id}`); }
   const memberId = Number(o.member_id) || null;
   const cents = toCents(o.amount);
   const m = memberId ? await env.DB.prepare("SELECT id FROM members WHERE id = ?").bind(memberId).first() : null;

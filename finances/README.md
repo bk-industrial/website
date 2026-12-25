@@ -17,6 +17,10 @@ see where the two agree before relying on either.
 - `/invoices` the monthly member invoice (rules editable on `/invoices/rules`). The worker never
   sends it: it is put in a draft for a person to send.
 
+Every change and approval is kept in a change history, admins can download everything (CSV, JSON and
+receipts) from `/admin`, and the database is backed up every night. [docs/backups.md](docs/backups.md) has the details
+and how to restore.
+
 The words on every page, the sign-in email and the invoice email's fixed sentences are in
 `src/text.json`. [TEXT.md](TEXT.md) says how to edit them by hand.
 
@@ -26,6 +30,7 @@ Cloudflare Worker `bkia-finances` (`src/index.js`) on the custom domain:
 
 - **D1** `bkia-finances` (`schema.sql`)
 - **KV** `bkia-finances-receipts` for receipt files
+- **KV** `bkia-finances-backups` for nightly backups and receipt copies
 - **send_email** for sign-in links only, from `finances@mail.bkindustrial.art` (Cloudflare Email Sending subdomain)
 - **Email Routing** rule: `expenses@bkindustrial.art` → this worker's `email` handler
 - **Cron** every 15 minutes: applies `staged_imports`, recomputes member invoices
