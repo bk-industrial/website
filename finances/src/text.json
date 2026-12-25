@@ -599,8 +599,7 @@
     "col_when": "When",
     "col_to": "To",
     "col_what": "What",
-    "col_reason": "Reason",
-    "utc": "{time} UTC"
+    "col_reason": "Reason"
   },
 
   "me": {
@@ -901,7 +900,7 @@
     "actor_system": "Scheduled job",
     "blank": "(blank)",
     "backups": "Backups",
-    "backup_last": "Last backup {time} UTC.",
+    "backup_last": "Last backup {time}.",
     "backup_none": "No backup yet.",
     "backup_help": "One runs every night. The last 35 days are kept, plus the 1st of every month.",
     "backup_stale": "The nightly backup hasn't run in over a day.",
@@ -921,6 +920,21 @@
       "backup.json: everything in one file. It can be loaded into a fresh database (see finances/docs/backups.md in the website repo).",
       "receipts/: the receipt files, one folder per expense."
     ],
+    "tables": {
+      "members": "Members",
+      "expenses": "Expenses",
+      "expense_files": "Receipt files",
+      "expected": "Dues expected",
+      "ledger": "Ledger",
+      "member_invoices": "Member invoices",
+      "sheet_rows": "Sheet copy",
+      "imports": "Imports",
+      "staged_imports": "Scheduled imports",
+      "settings": "Settings",
+      "admin_emails": "Admins",
+      "mail_failures": "Email that didn't go out",
+      "audit_log": "Change history"
+    },
     "actions": {
       "expense_received": "Expense came in",
       "expense_approve": "Expense approved",

@@ -33,6 +33,12 @@ export function nowIso() { return new Date().toISOString(); }
 export function nyDate(d = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }
+// "Dec 25, 2026, 4:42 PM" in New York time, for when something happened.
+export function nyTime(iso) {
+  const d = new Date(iso);
+  if (!iso || isNaN(d)) return String(iso || "");
+  return new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }).format(d);
+}
 export function periodOf(dateStr) { return String(dateStr).slice(0, 7); }
 export function addMonths(period, n) {
   const [y, m] = period.split("-").map(Number);
@@ -207,6 +213,7 @@ body.wide .wrap{width:min(100% - 2rem,72rem)}
 .scroll{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
 main{overflow-wrap:break-word}.tile b{overflow-wrap:anywhere}
 input[type=checkbox]{width:24px;height:24px;vertical-align:middle;accent-color:var(--signal)}
+label.check{display:flex;align-items:center;gap:.6rem;min-height:44px}label.check input{margin:0;flex:none}
 .decide{margin-top:.8rem}
 a.tile{display:block;color:inherit;text-decoration:none}a.tile:hover{outline:2px solid var(--signal)}
 input[type=date],input[type=month],input[type=search]{width:100%;min-height:44px;font:inherit;padding:.55rem;border:2px solid var(--ink);background:#fffdf8;color:var(--ink);border-radius:0}
