@@ -1,0 +1,14 @@
+{
+  "_read_me": "Strings in shop/src that look like English but are not words people read. Each entry is a regular expression for the whole string (\\u0000 stands for a ${...} part). Add one only with a reason; anything a person reads goes in src/text.json.",
+  "allow": [
+    { "match": "^\\s*(SELECT|INSERT|UPDATE|DELETE)\\b", "why": "SQL" },
+    { "match": "^ AND active = 1$", "why": "SQL fragment" },
+    { "match": "^\\n:root\\{", "why": "the page's CSS" },
+    { "match": "^document\\.getElementById\\(", "why": "the home page search script" },
+    { "match": "^(forward failed|send failed)$", "why": "log messages" },
+    { "match": "^User-agent: \\*\\nDisallow: /admin\\n$", "why": "robots.txt" },
+    { "match": "^America/New_York$", "why": "time zone name" },
+    { "match": "^(From|To|Subject|Message-ID|Date|MIME-Version|Content-Type|Content-Transfer-Encoding): ", "why": "email headers" },
+    { "match": "^\\u0000=;? ?.*Path=/; Max-Age=", "why": "cookie attributes" }
+  ]
+}

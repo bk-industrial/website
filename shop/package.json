@@ -2,7 +2,9 @@
   "name": "bkia-shop",
   "version": "1.0.0",
   "description": "BKIA Shop: QR scan-to-report for Brooklyn Industrial Arts",
+  "type": "module",
   "scripts": {
+    "test": "node --test test/*.test.mjs",
     "check": "esbuild src/index.js --bundle --format=esm --platform=browser --main-fields=module,main --external:cloudflare:email --outfile=dist/worker.js",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"

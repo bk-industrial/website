@@ -1,0 +1,307 @@
+{
+  "_read_me": "Every word people see in BKIA Shop. See shop/TEXT.md before you edit. Keep each {placeholder} as it is.",
+
+  "site": {
+    "name": "BKIA Shop",
+    "mark": "BIA",
+    "org": "Brooklyn Industrial Arts",
+    "pageTitle": "{title} · BKIA Shop",
+    "description": "Report low supplies or a machine problem at Brooklyn Industrial Arts.",
+    "nav": {
+      "report": "Report",
+      "list": "List",
+      "dashboard": "Dashboard",
+      "finances": "Finances"
+    },
+    "footer": {
+      "website": "bkindustrial.art",
+      "qr": "QR labels",
+      "admin": "Admin"
+    }
+  },
+
+  "kind": {
+    "low": "Running low",
+    "out": "Out",
+    "problem": "Problem",
+    "unsafe": "Unsafe"
+  },
+
+  "ago": {
+    "justNow": "just now",
+    "minutes": "{count} min ago",
+    "hours": "{count} hr ago",
+    "yesterday": "yesterday",
+    "days": "{count} days ago"
+  },
+
+  "errors": {
+    "broken": {
+      "heading": "Something went wrong",
+      "body": "Try again in a minute."
+    },
+    "notFound": {
+      "heading": "Page not found"
+    },
+    "noItem": {
+      "heading": "We couldn't find that label",
+      "pick": "Pick the item from the list"
+    },
+    "home": "Go to BKIA Shop",
+    "forbidden": "Forbidden",
+    "noPhoto": "Photo not found"
+  },
+
+  "home": {
+    "title": "Report a problem",
+    "heading": "See something low or broken?",
+    "intro": "Scan the QR code on it, or pick it here. The Shop Manager will be notified.",
+    "search": "Search machines and supplies",
+    "machines": "Machines",
+    "supplies": "Supplies",
+    "chipUnsafe": "Do not use",
+    "chipOut": "Out",
+    "chipReported": "Reported"
+  },
+
+  "scan": {
+    "unsafeBanner": "Reported unsafe. Do not use.",
+    "already": {
+      "one": "Already reported {when}: {kind}. Tap below to add your +1.",
+      "other": "Already reported by {count} people, last {when}: {kind}. Tap below to add your +1."
+    },
+    "alreadyOptions": "Already reported: {list}. Report one again to add your +1.",
+    "unspecified": "unspecified",
+    "which": "Which one?",
+    "choose": "Choose…",
+    "low": "Running low",
+    "out": "Out",
+    "problem": "Report a problem",
+    "unsafe": "Unsafe: do not use",
+    "manual": "Manual",
+    "safety": "Safety & how-to",
+    "change": "change",
+    "details": "Add a note, name or photo (optional)",
+    "whatsWrong": "What's wrong?",
+    "note": "Note",
+    "placeholderMachine": "e.g. blade is dull, belt slipping, won't turn on",
+    "placeholderSupply": "e.g. only one bottle left",
+    "name": "First name",
+    "photo": "Photo",
+    "send": "Send",
+    "sending": "Sending…"
+  },
+
+  "thanks": {
+    "title": "Thanks",
+    "heading": "Thanks!",
+    "sent": "The Shop Manager has been notified.",
+    "bumped": "It was already reported, so we added your +1.",
+    "another": "Report another {item}",
+    "back": "Back to {item}",
+    "somethingElse": "Report something else"
+  },
+
+  "report": {
+    "busy": {
+      "title": "Try again soon",
+      "heading": "Too many reports right now",
+      "body": "Please try again in a few minutes, or tell a board member in person.",
+      "back": "Back"
+    },
+    "photo": {
+      "title": "Photo didn't work",
+      "heading": "That photo didn't work",
+      "body": "Photos must be images under 8 MB.",
+      "retry": "Try again"
+    }
+  },
+
+  "dashboard": {
+    "title": "Dashboard",
+    "heading": "Shop dashboard",
+    "open": {
+      "one": "1 open report.",
+      "other": "{count} open reports."
+    },
+    "none": "Nothing open.",
+    "refresh": "Updates every minute.",
+    "handledBanner": "Marked handled.",
+    "unsafe": "Unsafe machines",
+    "problems": "Machine problems",
+    "toBuy": {
+      "one": "Shopping list: 1 to buy",
+      "other": "Shopping list: {count} to buy"
+    },
+    "reported": "reported {when}",
+    "repeats": "{count} reports, latest {when}",
+    "by": "by {name}",
+    "photoAlt": "Photo sent with this report",
+    "handleNote": "Note (optional)",
+    "handle": "Mark handled",
+    "history": "Handled in the last 30 days ({count})",
+    "historyNone": "None yet.",
+    "bought": "Bought",
+    "handled": "Handled",
+    "handledWhen": "handled {when}"
+  },
+
+  "list": {
+    "title": "Shopping list",
+    "heading": "Shopping list",
+    "done": {
+      "one": "Marked 1 item bought.",
+      "other": "Marked {count} items bought."
+    },
+    "count": {
+      "one": "1 thing to buy.",
+      "other": "{count} things to buy, out of stock first."
+    },
+    "empty": "Nothing to buy right now.",
+    "out": "Out",
+    "low": "Low",
+    "reports": {
+      "one": "1 report",
+      "other": "{count} reports"
+    },
+    "since": "since {date}",
+    "buy": "Buy",
+    "boughtNote": "Bought",
+    "note": "Note (optional)",
+    "notePlaceholder": "e.g. Home Depot, $42",
+    "submit": {
+      "one": "Mark 1 bought",
+      "other": "Mark {count} bought"
+    },
+    "submitNone": "Check what you bought",
+    "signIn": "{link} to check items off as you buy them.",
+    "signInLink": "Sign in"
+  },
+
+  "qr": {
+    "title": "QR labels",
+    "heading": "QR labels",
+    "help": "Print on letter paper, cut along the dashed lines, and tape each label to its machine or bin.",
+    "all": "All",
+    "machines": "Machines",
+    "supplies": "Supplies",
+    "print": {
+      "one": "Print 1 label",
+      "other": "Print {count} labels"
+    },
+    "howSupply": "Scan to report low or out",
+    "howMachine": "Scan for the manual or to report a problem",
+    "howOther": "Scan to report any problem in the shop",
+    "tag": "BKIA Shop · shop.bkindustrial.art"
+  },
+
+  "admin": {
+    "title": "Admin",
+    "signIn": {
+      "heading": "Admin sign-in",
+      "email": "Email",
+      "submit": "Email me a sign-in link",
+      "expired": "That sign-in link expired or was already used. Ask for a new one."
+    },
+    "check": {
+      "title": "Check your email",
+      "body": "If that address belongs to an admin, a sign-in link is on its way. It works for 20 minutes.",
+      "back": "Back"
+    },
+    "verify": {
+      "title": "Sign in",
+      "heading": "Sign in to BKIA Shop",
+      "submit": "Sign in"
+    },
+    "heading": "Admin",
+    "saved": "Saved.",
+    "signedIn": "Signed in as {email}.",
+    "signOut": "Sign out",
+    "links": {
+      "list": "Shopping list",
+      "dashboard": "Dashboard",
+      "qr": "QR labels"
+    },
+    "remove": "Remove",
+    "add": "Add",
+    "alerts": {
+      "heading": "Alert emails",
+      "help": "Each new report emails these addresses. Each address has to be verified in BKIA's Cloudflare Email Routing before it gets mail.",
+      "add": "Add an alert email"
+    },
+    "inbox": {
+      "help": "Mail to {address}, shop alerts included, goes to these addresses. Each has to be verified in BKIA's Cloudflare Email Routing.",
+      "add": "Add an address"
+    },
+    "admins": {
+      "heading": "Admins",
+      "help": "Admins sign in with an emailed link, so they need a verified address too.",
+      "add": "Add an admin",
+      "you": "you"
+    },
+    "items": {
+      "heading": "Items",
+      "add": "Add an item",
+      "machine": "Machine",
+      "supply": "Supply",
+      "inactive": "{kind}, inactive",
+      "name": "Name",
+      "slug": "Label code (part of the QR link, so changing it breaks printed labels)",
+      "kind": "Kind",
+      "area": "Area",
+      "make": "Make",
+      "model": "Model",
+      "buyUrl": "Where to buy (link)",
+      "options": "Choices people pick from, one per line (e.g. sizes or grits)",
+      "manualUrl": "Manual link",
+      "infoUrl": "Safety & how-to link",
+      "notes": "Notes",
+      "sort": "Sort order",
+      "active": "Active (shows in lists and on the QR sheet)",
+      "save": "Save",
+      "create": "Add item",
+      "printLabel": "Print label"
+    }
+  },
+
+  "email": {
+    "fromName": "BKIA Shop",
+    "inboxReject": "No one is set up to receive this address.",
+    "alert": {
+      "subject": "BKIA Shop: {item} {status}",
+      "status": {
+        "low": "is running low",
+        "out": "is out",
+        "problem": "has a problem",
+        "unsafe": "was reported unsafe"
+      },
+      "noName": "no name given",
+      "lines": [
+        "{item} {status}.",
+        "",
+        "Where: {area}",
+        "Reported by: {name}",
+        "When: {when}",
+        "Reports so far: {count}",
+        "Note: {note}",
+        "Photo: {photo}",
+        "",
+        "Shopping list: {list}",
+        "Dashboard: {dashboard}",
+        "Item page: {page}",
+        "",
+        "You get this because your address is on the BKIA Shop alert list. Change it at {admin}"
+      ]
+    },
+    "signIn": {
+      "subject": "Sign in to BKIA Shop",
+      "lines": [
+        "Open this link to sign in to BKIA Shop. It works for 20 minutes.",
+        "",
+        "{link}",
+        "",
+        "If you didn't ask for this, ignore this email."
+      ]
+    }
+  }
+}
