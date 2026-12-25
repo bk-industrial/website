@@ -1,18 +1,20 @@
-// BKIA Finances — expenses: receipts forwarded to expenses@ or uploaded, review queue, member balance pages.
+// BKIA Finances, expenses: receipts forwarded to expenses@ or uploaded, review queue, member balance pages.
 // Gabe's rule: reimbursable = shop projects and operating expenses only. Approved expenses credit what the
 // member owes (ledger kind 'expense', account 'member_paid', source_ref 'expense:<id>').
 // Privacy: never log names, emails, amounts or mail content. Only counts and error class names.
 import {
   esc, money, toCents, nowIso, nyDate, periodOf, addMonths, periodLabel, validPeriod, validDate,
-  randomToken, redirect, sameOrigin, form, memberByEmail, layout,
+  randomToken, redirect, sameOrigin, form, memberByEmail, layout, table,
 } from "./lib.js";
+import { t, plain, attr, tGroup, raw } from "./text.js";
 import { recomputeInvoices } from "./invoices.js";
 
 export const RAW_CAP = 10 * 1024 * 1024;
 export const FILE_CAP = 8 * 1024 * 1024;
 export const MAX_FILES = 5;
 const BODY_TEXT_CAP = 20000;
-export const CATEGORIES = { shop_project: "Shop project", operating: "Operating", other: "Other / not reimbursable" };
+export const CATEGORIES = tGroup("labels.category");
+const R = (key, vars) => plain(`expenses.reasons.${key}`, vars);
 
 // ---------------------------------------------------------------- settings
 async function getSetting(env, key) {
@@ -429,15 +431,15 @@ export async function creditPeriod(env, purchaseDate) {
 
 export async function decide(env, { memberId, verified, cents, guessed, category, personal }) {
   const reasons = [];
-  if (!memberId) reasons.push("unknown sender");
-  if (!verified) reasons.push("sender not verified");
-  if (!cents) reasons.push("no amount found");
-  else if (guessed) reasons.push("amount guessed, please check");
-  if (personal) reasons.push("looks personal");
-  else if (!["shop_project", "operating"].includes(category)) reasons.push("looks unrelated");
+  if (!memberId) reasons.push(R("unknown_sender"));
+  if (!verified) reasons.push(R("not_verified"));
+  if (!cents) reasons.push(R("no_amount"));
+  else if (guessed) reasons.push(R("guessed"));
+  if (personal) reasons.push(R("personal"));
+  else if (!["shop_project", "operating"].includes(category)) reasons.push(R("unrelated"));
   const cfg = await autoApproveConfig(env);
-  if (cents && cents > cfg.max) reasons.push(`over the auto-approve limit (${money(cfg.max)})`);
-  if (!cfg.on) reasons.push("auto-approve is off");
+  if (cents && cents > cfg.max) reasons.push(R("over_limit", { amount: money(cfg.max) }));
+  if (!cfg.on) reasons.push(R("auto_off"));
   return reasons.length ? { status: "review", reason: reasons.join("; ") } : { status: "approved", reason: null };
 }
 
@@ -482,7 +484,7 @@ export async function rejectExpense(env, id, { by, note } = {}) {
 async function reopenExpense(env, id) {
   const old = await env.DB.prepare("SELECT period FROM ledger WHERE source_ref = ?").bind(`expense:${id}`).first();
   await env.DB.prepare("DELETE FROM ledger WHERE source_ref = ?").bind(`expense:${id}`).run();
-  await env.DB.prepare("UPDATE expenses SET status = 'review', review_reason = COALESCE(review_reason, 'reopened'), decided_by = NULL, decided_at = NULL WHERE id = ?").bind(id).run();
+  await env.DB.prepare("UPDATE expenses SET status = 'review', review_reason = COALESCE(review_reason, ?), decided_by = NULL, decided_at = NULL WHERE id = ?").bind(R("reopened"), id).run();
   await recomputeIfOpen(env, [old?.period]);
 }
 
@@ -520,7 +522,7 @@ export async function handleExpenseEmail(message, env, ctx) {
   try {
     bin = await readRaw(message, RAW_CAP);
     if (bin === null) {
-      try { message.setReject("Message too large (10 MB max)."); } catch {}
+      try { message.setReject(plain("expenses.too_large")); } catch {}
       return;
     }
     const a = analyzeMessage(bin);
@@ -531,7 +533,7 @@ export async function handleExpenseEmail(message, env, ctx) {
     const d = await decide(env, { memberId: member?.id, verified, cents, guessed: a.amount?.guessed, category: a.category, personal: a.personal });
     const { keep, dropped } = storableFiles(a.files);
     let reason = d.reason;
-    if (dropped > 0 && keep.length < MAX_FILES && a.files.some((f) => f.bytes > FILE_CAP)) reason = [reason, "a file was over 8 MB and was not kept"].filter(Boolean).join("; ");
+    if (dropped > 0 && keep.length < MAX_FILES && a.files.some((f) => f.bytes > FILE_CAP)) reason = [reason, R("big_file")].filter(Boolean).join("; ");
     const r = await env.DB.prepare(`INSERT INTO expenses (member_id, submitted_via, from_email, sender_verified, subject, vendor, description, purchase_date, cents, category, status, review_reason, body_text)
         VALUES (?, 'email', ?, ?, ?, ?, ?, ?, ?, ?, 'review', ?, ?)`)
       .bind(member?.id ?? null, fromAddr || null, verified ? 1 : 0, a.subject || null, a.vendor || null, a.description || null, a.purchaseDate, cents, a.category, reason, a.text.slice(0, BODY_TEXT_CAP)).run();
@@ -547,7 +549,7 @@ export async function handleExpenseEmail(message, env, ctx) {
     try {
       const txt = bin ? bin.slice(0, BODY_TEXT_CAP).replace(/[^\x09\x0a\x0d\x20-\x7e]/g, "") : "";
       await env.DB.prepare("INSERT INTO expenses (submitted_via, from_email, status, review_reason, body_text) VALUES ('email', ?, 'review', ?, ?)")
-        .bind(String(message?.from || "").toLowerCase().slice(0, 200) || null, `internal error (${e && e.name ? e.name : "error"}) while reading this mail`, txt).run();
+        .bind(String(message?.from || "").toLowerCase().slice(0, 200) || null, R("internal", { name: e && e.name ? e.name : "error" }), txt).run();
     } catch { /* nothing more we can do */ }
   }
 }
@@ -590,9 +592,14 @@ export async function memberBalance(env, memberId, uptoPeriod) {
 }
 
 // ---------------------------------------------------------------- pages
-const badge = (cls, t) => `<span class="badge ${cls}">${esc(t)}</span>`;
-function statusBadge(s) { return s === "approved" ? badge("ok", "approved") : s === "rejected" ? badge("bad", "rejected") : badge("warn", "needs review"); }
-const forbidden = (user) => layout("Not allowed", `<h1>Not allowed</h1><p>You can only see your own expenses.</p>`, user, { status: 403 });
+const STATUS_CLASS = { approved: "ok", rejected: "bad", review: "warn" };
+const EXP_STATUS = tGroup("labels.expense_status");
+const VIA = tGroup("labels.via");
+const badge = (cls, html) => `<span class="badge ${cls}">${html}</span>`;
+function statusBadge(s) { const k = STATUS_CLASS[s] ? s : "review"; return badge(STATUS_CLASS[k], esc(EXP_STATUS[k])); }
+const forbidden = (user) => layout(plain("errors.forbidden_title"), `<h1>${t("errors.forbidden_title")}</h1><p>${t("errors.forbidden_body")}</p>`, user, { status: 403 });
+const notFound = (user, key = "errors.not_found_title") => layout(plain("errors.not_found_title"), `<h1>${t(key)}</h1>`, user, { status: 404 });
+const address = () => raw(`<b>${t("app.expenses_address")}</b>`);
 
 async function filesFor(env, ids) {
   const map = new Map();
@@ -601,13 +608,13 @@ async function filesFor(env, ids) {
   for (const r of rows) { if (!map.has(r.expense_id)) map.set(r.expense_id, []); map.get(r.expense_id).push(r); }
   return map;
 }
-const fileLinks = (fs) => (fs || []).map((f) => `<a href="/files/${f.id}">${esc(f.filename || (f.content_type === "application/pdf" ? "receipt.pdf" : "receipt"))}</a>`).join(", ");
+const fileLinks = (fs) => (fs || []).map((f) => `<a href="/files/${f.id}">${f.filename ? esc(f.filename) : t(f.content_type === "application/pdf" ? "expenses.receipt_pdf" : "expenses.receipt")}</a>`).join(", ");
 
 async function membersList(env) {
   return (await env.DB.prepare("SELECT id, name, short, status FROM members ORDER BY sort, name").all()).results;
 }
 function memberSelect(members, selected, name = "member_id") {
-  return `<select name="${name}" required><option value="">— choose —</option>${members.map((m) => `<option value="${m.id}"${m.id === selected ? " selected" : ""}>${esc(m.name)}${m.status === "left" ? " (left)" : ""}</option>`).join("")}</select>`;
+  return `<select name="${name}" required><option value="">${t("upload.choose_member")}</option>${members.map((m) => `<option value="${m.id}"${m.id === selected ? " selected" : ""}>${m.status === "left" ? t("expenses.left_suffix", { name: m.name }) : esc(m.name)}</option>`).join("")}</select>`;
 }
 function catSelect(sel, includeOther = true) {
   return `<select name="category">${Object.entries(CATEGORIES).filter(([k]) => includeOther || k !== "other").map(([k, v]) => `<option value="${k}"${k === sel ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
@@ -619,25 +626,26 @@ async function mePage(env, user, url) {
     memberId = Number(url.searchParams.get("member")) || null;
     if (!memberId) {
       const ms = await membersList(env);
-      return layout("Member view", `<h1>Member view</h1><p class="muted">Admins have no balance of their own here. Preview what a member sees:</p>
-<form method="get" action="/me">${memberSelect(ms, null, "member")}<button class="btn small" type="submit">Show</button></form>`, user);
+      return layout(plain("me.preview_title"), `<h1>${t("me.preview_title")}</h1><p class="muted">${t("me.preview_help")}</p>
+<form method="get" action="/me">${memberSelect(ms, null, "member")}<button class="btn small" type="submit">${t("me.show")}</button></form>`, user);
     }
   }
   const m = await env.DB.prepare("SELECT id, name, status, pays_by FROM members WHERE id = ?").bind(memberId).first();
-  if (!m) return layout("Not found", "<h1>Not found</h1>", user, { status: 404 });
+  if (!m) return notFound(user);
   const bal = await memberBalance(env, m.id);
   const inv = await latestInvoiceLine(env, m.id);
-  const rows = bal.rows.slice().reverse().map((r) => `<tr><td>${esc(periodLabel(r.period))}</td><td class="n">${money(r.owed)}${r.invoiced ? "" : ` <small class="muted">expected</small>`}</td><td class="n">${money(r.paid)}</td><td class="n">${r.credits ? money(r.credits) : ""}</td><td class="n">${money(r.balance)}</td></tr>`).join("");
-  const balTxt = bal.balance > 0 ? `You owe <b>${money(bal.balance)}</b>` : bal.balance < 0 ? `You have a credit of <b>${money(-bal.balance)}</b>` : "You're all square";
-  const invHtml = inv ? `<div class="card"><h3>Your ${esc(periodLabel(inv.period))} invoice: ${money(Math.max(0, inv.due_cents))}</h3>
+  const rows = bal.rows.slice().reverse().map((r) => `<tr><td>${esc(periodLabel(r.period))}</td><td class="n">${money(r.owed)}${r.invoiced ? "" : ` <small class="muted">${t("me.expected_tag")}</small>`}</td><td class="n">${money(r.paid)}</td><td class="n">${r.credits ? money(r.credits) : ""}</td><td class="n">${money(r.balance)}</td></tr>`).join("");
+  const bold = (c) => raw(`<b>${money(c)}</b>`);
+  const balTxt = bal.balance > 0 ? t("me.owe", { amount: bold(bal.balance) }) : bal.balance < 0 ? t("me.credit", { amount: bold(-bal.balance) }) : t("me.square");
+  const invHtml = inv ? `<div class="card"><h3>${t("me.invoice", { month: periodLabel(inv.period), amount: money(Math.max(0, inv.due_cents)) })}</h3>
 <div class="meta">${esc(inv.explain || "")}</div></div>` : "";
-  const ach = m.pays_by === "direct_ach" ? `<p class="muted">You pay by direct bank transfer; those payments may show up here later than you made them.</p>` : "";
-  return layout("My balance", `<h1>${user.role === "admin" ? esc(m.name) : "My balance"}</h1>
-<p style="font-size:1.3rem">${balTxt}.</p>${ach}${invHtml}
-<p><a class="btn small" href="/me/expenses/new">Submit an expense</a> <span class="muted">or forward the receipt to expenses@bkindustrial.art from your member email.</span></p>
-<h2>By month</h2>
-<table class="t"><tr><th>Month</th><th class="n">Owed</th><th class="n">Paid</th><th class="n">Expense credits</th><th class="n">Balance</th></tr>${rows || `<tr><td colspan="5" class="muted">Nothing yet.</td></tr>`}</table>
-<p class="muted">Balance above zero means you owe; below zero is a credit toward next month.</p>`, user);
+  const ach = m.pays_by === "direct_ach" ? `<p class="muted">${t("me.ach")}</p>` : "";
+  return layout(plain("me.title"), `<h1>${user.role === "admin" ? esc(m.name) : t("me.title")}</h1>
+<p style="font-size:1.3rem">${balTxt}</p>${ach}${invHtml}
+<p><a class="btn small" href="/me/expenses/new">${t("me.submit")}</a></p><p class="muted">${t("me.or_forward", { address: address() })}</p>
+<h2>${t("me.by_month")}</h2>
+${table(`<tr><th>${t("me.col_month")}</th><th class="n">${t("me.col_owed")}</th><th class="n">${t("me.col_paid")}</th><th class="n">${t("me.col_credits")}</th><th class="n">${t("me.col_balance")}</th></tr>${rows || `<tr><td colspan="5" class="muted">${t("me.empty")}</td></tr>`}`)}
+<p class="muted">${t("me.balance_help")}</p>`, user);
 }
 
 async function latestInvoiceLine(env, memberId) {
@@ -651,26 +659,27 @@ async function latestInvoiceLine(env, memberId) {
 async function myExpenses(env, user, url) {
   const rows = (await env.DB.prepare("SELECT * FROM expenses WHERE member_id = ? ORDER BY created_at DESC, id DESC LIMIT 200").bind(user.memberId).all()).results;
   const files = await filesFor(env, rows.map((r) => r.id));
-  const msg = url.searchParams.get("ok") === "1" ? `<div class="banner">Thanks — your expense was recorded.</div>` : "";
-  const list = rows.map((e) => `<tr><td>${esc(e.purchase_date || e.created_at.slice(0, 10))}</td><td>${esc(e.vendor || "")}<br><small class="muted">${esc(e.description || "")}</small></td><td class="n">${e.cents ? money(e.cents) : "?"}</td><td>${statusBadge(e.status)}${e.status === "approved" && e.period ? `<br><small>credits ${esc(periodLabel(e.period))}</small>` : ""}${e.status === "rejected" && e.decision_note ? `<br><small>${esc(e.decision_note)}</small>` : ""}</td><td>${fileLinks(files.get(e.id))}</td></tr>`).join("");
-  return layout("My expenses", `${msg}<h1>My expenses</h1>
-<p><a class="btn primary" href="/me/expenses/new">Submit an expense</a></p>
-<p class="muted">You can also forward a receipt to <b>expenses@bkindustrial.art</b> from your member email. Shop projects and operating expenses are reimbursed as a credit on your next invoice.</p>
-<table class="t"><tr><th>Date</th><th>What</th><th class="n">Amount</th><th>Status</th><th>Receipt</th></tr>${list || `<tr><td colspan="5" class="muted">No expenses yet.</td></tr>`}</table>`, user);
+  const msg = url.searchParams.get("ok") === "1" ? `<div class="banner">${t("my_expenses.thanks")}</div>` : "";
+  const list = rows.map((e) => `<tr><td>${esc(e.purchase_date || e.created_at.slice(0, 10))}</td><td>${esc(e.vendor || "")}<br><small class="muted">${esc(e.description || "")}</small></td><td class="n">${e.cents ? money(e.cents) : "?"}</td><td>${statusBadge(e.status)}${e.status === "approved" && e.period ? `<br><small>${t("my_expenses.credits", { month: periodLabel(e.period) })}</small>` : ""}${e.status === "rejected" && e.decision_note ? `<br><small>${esc(e.decision_note)}</small>` : ""}</td><td>${fileLinks(files.get(e.id))}</td></tr>`).join("");
+  return layout(plain("my_expenses.title"), `${msg}<h1>${t("my_expenses.title")}</h1>
+<p><a class="btn primary" href="/me/expenses/new">${t("me.submit")}</a></p>
+<p class="muted">${t("my_expenses.help", { address: address() })}</p>
+${table(`<tr><th>${t("my_expenses.col_date")}</th><th>${t("my_expenses.col_what")}</th><th class="n">${t("my_expenses.col_amount")}</th><th>${t("my_expenses.col_status")}</th><th>${t("my_expenses.col_receipt")}</th></tr>${list || `<tr><td colspan="5" class="muted">${t("my_expenses.empty")}</td></tr>`}`)}`, user);
 }
 
 function uploadForm(user, { action, members = null, err = "", v = {} } = {}) {
+  const U = (key) => t(`upload.${key}`);
   return `${err ? `<div class="banner danger">${esc(err)}</div>` : ""}
 <form method="post" action="${action}" enctype="multipart/form-data">
-${members ? `<label>Member</label>${memberSelect(members, Number(v.member_id) || null)}` : ""}
-<label>Amount ($)</label><input type="text" name="amount" inputmode="decimal" required value="${esc(v.amount || "")}">
-<label>Date of purchase</label><input type="text" name="date" placeholder="YYYY-MM-DD" value="${esc(v.date || nyDate())}">
-<label>Where (store or vendor)</label><input type="text" name="vendor" required maxlength="120" value="${esc(v.vendor || "")}">
-<label>What it was for</label><input type="text" name="description" required maxlength="300" value="${esc(v.description || "")}">
-<label>Category</label>${catSelect(v.category || "shop_project", !!members)}
-${members ? `<label>Credit month (optional, YYYY-MM)</label><input type="text" name="period" value="${esc(v.period || "")}">` : ""}
-<label>Receipt (PDF or photo, 8 MB max)</label><input type="file" name="file" accept="application/pdf,image/*"${members ? "" : " required"}>
-<button class="btn primary" type="submit">Submit</button></form>`;
+${members ? `<label>${U("member")}</label>${memberSelect(members, Number(v.member_id) || null)}` : ""}
+<label>${U("amount")}</label><input type="text" name="amount" inputmode="decimal" required value="${esc(v.amount || "")}">
+<label>${U("date")}</label><input type="date" name="date" value="${esc(v.date || nyDate())}">
+<label>${U("vendor")}</label><input type="text" name="vendor" required maxlength="120" value="${esc(v.vendor || "")}">
+<label>${U("description")}</label><input type="text" name="description" required maxlength="300" value="${esc(v.description || "")}">
+<label>${U("category")}</label>${catSelect(v.category || "shop_project", !!members)}
+${members ? `<label>${U("period")}</label><input type="month" name="period" placeholder="${attr("upload.period_placeholder")}" value="${esc(v.period || "")}">` : ""}
+<label>${U("file")}</label><input type="file" name="file" accept="application/pdf,image/*"${members ? "" : " required"}>
+<button class="btn primary" type="submit">${U("submit")}</button></form>`;
 }
 
 async function readUpload(request) {
@@ -685,32 +694,34 @@ async function readUpload(request) {
 }
 function validateFile(file) {
   if (!file) return null;
-  const t = guessType(file.type || "", file.name || "");
-  if (!(t === "application/pdf" || t.startsWith("image/"))) return "The receipt must be a PDF or a photo.";
-  if (file.size > FILE_CAP) return "The receipt file is over 8 MB.";
+  const type = guessType(file.type || "", file.name || "");
+  if (!(type === "application/pdf" || type.startsWith("image/"))) return plain("upload.errors.file_type");
+  if (file.size > FILE_CAP) return plain("upload.errors.file_size");
   return null;
 }
 
 async function submitUpload(request, env, user, asAdmin) {
-  if (!sameOrigin(request)) return new Response("Forbidden", { status: 403 });
+  if (!sameOrigin(request)) return new Response(plain("errors.forbidden"), { status: 403 });
   const { o, file } = await readUpload(request);
   const members = asAdmin ? await membersList(env) : null;
   const cents = toCents(o.amount);
   const date = parseLooseDate(o.date) || null;
   const cat = CATEGORIES[o.category] ? o.category : "shop_project";
+  const E = (key) => plain(`upload.errors.${key}`);
   let err = "";
-  if (!cents || cents <= 0 || cents > 10_000_000) err = "Enter the amount, like 42.50.";
-  else if (o.date && !date) err = "Use a date like 2026-12-07.";
-  else if (!o.vendor || !o.description) err = "Say where it's from and what it was for.";
-  else if (!asAdmin && !file) err = "Attach the receipt.";
+  if (!cents || cents <= 0 || cents > 10_000_000) err = E("amount");
+  else if (o.date && !date) err = E("date");
+  else if (!o.vendor || !o.description) err = E("vendor");
+  else if (!asAdmin && !file) err = E("file");
   else err = validateFile(file) || "";
   let memberId = user.memberId;
   if (asAdmin) {
     memberId = Number(o.member_id) || null;
-    if (!err && !members.find((m) => m.id === memberId)) err = "Choose a member.";
-    if (!err && o.period && !validPeriod(o.period)) err = "Credit month must look like 2026-12.";
+    if (!err && !members.find((m) => m.id === memberId)) err = E("member");
+    if (!err && o.period && !validPeriod(o.period)) err = E("period");
   }
-  if (err) return layout(asAdmin ? "Record an expense" : "Submit an expense", `<h1>${asAdmin ? "Record an expense" : "Submit an expense"}</h1>${uploadForm(user, { action: asAdmin ? "/expenses/new" : "/me/expenses", members, err, v: o })}`, user, { status: 400 });
+  const titleKey = asAdmin ? "upload.record_title" : "upload.submit_title";
+  if (err) return layout(plain(titleKey), `<h1>${t(titleKey)}</h1>${uploadForm(user, { action: asAdmin ? "/expenses/new" : "/me/expenses", members, err, v: o })}`, user, { status: 400 });
   const guess = guessCategory(`${o.vendor}\n${o.description}`);
   const category = asAdmin ? cat : (cat === "other" ? "other" : cat);
   const r = await env.DB.prepare(`INSERT INTO expenses (member_id, submitted_via, from_email, sender_verified, subject, vendor, description, purchase_date, cents, category, status)
@@ -733,12 +744,12 @@ async function submitUpload(request, env, user, asAdmin) {
 
 async function serveFile(env, user, id) {
   const f = await env.DB.prepare("SELECT f.*, e.member_id FROM expense_files f JOIN expenses e ON e.id = f.expense_id WHERE f.id = ?").bind(id).first();
-  if (!f) return layout("Not found", "<h1>Not found</h1>", user, { status: 404 });
+  if (!f) return notFound(user);
   if (!(user.role === "admin" || (user.memberId && f.member_id === user.memberId))) return forbidden(user);
   const v = await env.RECEIPTS.get(f.kv_key, "arrayBuffer");
-  if (!v) return layout("Not found", "<h1>File not found</h1>", user, { status: 404 });
+  if (!v) return notFound(user, "errors.file_not_found");
   const safe = f.content_type === "application/pdf" || /^image\/(jpeg|png|gif|webp|heic|heif)$/.test(f.content_type || "");
-  const name = String(f.filename || "receipt").replace(/[^\w.\- ]+/g, "_").slice(0, 100);
+  const name = String(f.filename || plain("expenses.receipt")).replace(/[^\w.\- ]+/g, "_").slice(0, 100);
   return new Response(v, {
     headers: {
       "content-type": safe ? f.content_type : "application/octet-stream",
@@ -751,22 +762,31 @@ async function serveFile(env, user, id) {
 }
 
 function decisionForms(e, members, suggestedPeriod) {
+  const D = (key) => t(`decide.${key}`);
   const approve = `<form method="post" action="/expenses/${e.id}/approve">
-<div class="row2"><div><label>Member</label>${memberSelect(members, e.member_id)}</div><div><label>Amount ($)</label><input type="text" name="amount" value="${e.cents ? (e.cents / 100).toFixed(2) : ""}" required></div></div>
-<div class="row2"><div><label>Category</label>${catSelect(e.category || "shop_project")}</div><div><label>Credit month</label><input type="text" name="period" value="${esc(e.period || suggestedPeriod)}"></div></div>
-<div class="row2"><div><label>Purchase date</label><input type="text" name="date" value="${esc(e.purchase_date || "")}"></div><div><label>Vendor</label><input type="text" name="vendor" value="${esc(e.vendor || "")}"></div></div>
-<button class="btn small primary" type="submit">${e.status === "approved" ? "Save changes" : "Approve"}</button></form>`;
-  const reject = e.status === "rejected" ? "" : `<form method="post" action="/expenses/${e.id}/reject" onsubmit="return confirm('Reject this expense?')"><label>Reason (shown to the member)</label><input type="text" name="note" maxlength="300"><button class="btn small danger" type="submit">Reject</button></form>`;
-  const reopen = e.status !== "review" ? `<form method="post" action="/expenses/${e.id}/reopen"><button class="btn small" type="submit">Back to review</button></form>` : "";
-  return approve + reject + reopen;
+<div class="row2"><div><label>${D("member")}</label>${memberSelect(members, e.member_id)}</div><div><label>${D("amount")}</label><input type="text" name="amount" inputmode="decimal" value="${e.cents ? (e.cents / 100).toFixed(2) : ""}" required></div></div>
+<div class="row2"><div><label>${D("category")}</label>${catSelect(e.category || "shop_project")}</div><div><label>${D("period")}</label><input type="month" name="period" placeholder="${attr("upload.period_placeholder")}" value="${esc(e.period || suggestedPeriod)}"></div></div>
+<div class="row2"><div><label>${D("date")}</label><input type="date" name="date" value="${esc(e.purchase_date || "")}"></div><div><label>${D("vendor")}</label><input type="text" name="vendor" value="${esc(e.vendor || "")}"></div></div>
+<button class="btn small primary" type="submit">${D(e.status === "approved" ? "save" : "approve")}</button></form>`;
+  const reject = e.status === "rejected" ? "" : `<form method="post" action="/expenses/${e.id}/reject" onsubmit="return confirm(${esc(JSON.stringify(plain("decide.reject_confirm")))})"><label>${D("reason")}</label><input type="text" name="note" maxlength="300"><button class="btn small danger" type="submit">${D("reject")}</button></form>`;
+  const reopen = e.status !== "review" ? `<form method="post" action="/expenses/${e.id}/reopen"><button class="btn small" type="submit">${D("reopen")}</button></form>` : "";
+  return `<div class="decide">${approve}${reject}${reopen}</div>`;
 }
 
 function expenseCard(e, files, members, memberName, suggested) {
-  return `<div class="card${e.status === "review" ? "" : ""}" id="e${e.id}"><h3><a href="/expenses/${e.id}">#${e.id}</a> ${esc(e.vendor || e.subject || "Expense")} — ${e.cents ? money(e.cents) : "no amount"} ${statusBadge(e.status)}</h3>
-<div class="meta">${esc(memberName || "unknown sender")}${e.from_email ? ` · ${esc(e.from_email)}` : ""} · ${esc(e.submitted_via)}${e.sender_verified ? " · verified" : " · <b>not verified</b>"} · ${esc(e.purchase_date || "")} · ${esc(CATEGORIES[e.category] || e.category || "")}</div>
-${e.review_reason && e.status === "review" ? `<p>${badge("warn", e.review_reason)}</p>` : ""}
-${e.description ? `<p>${esc(e.description)}</p>` : ""}${files ? `<p>Receipt: ${fileLinks(files)}</p>` : ""}
-${e.body_text ? `<details><summary>Mail text</summary><pre>${esc(e.body_text.slice(0, 6000))}</pre></details>` : ""}
+  const title = e.vendor || e.subject || "";
+  const what = title ? esc(title) : t("expenses.untitled");
+  const why = e.review_reason && e.status === "review";
+  // While it waits, the review reason already says whether the sender is unknown or unverified.
+  const meta = [
+    memberName ? esc(memberName) : why ? "" : t("expenses.unknown_sender"), e.from_email ? esc(e.from_email) : "", esc(VIA[e.submitted_via] || e.submitted_via || ""),
+    why ? "" : e.sender_verified ? t("expenses.verified") : `<b>${t("expenses.not_verified")}</b>`, esc(e.purchase_date || ""), esc(CATEGORIES[e.category] || e.category || ""),
+  ].filter(Boolean).join(" · ");
+  return `<div class="card" id="e${e.id}"><h3>${t("expenses.card_title", { link: raw(`<a href="/expenses/${e.id}">#${e.id}</a>`), what: raw(what), amount: e.cents ? money(e.cents) : plain("expenses.no_amount") })} ${statusBadge(e.status)}</h3>
+<div class="meta">${meta}</div>
+${why ? `<p>${badge("warn", esc(e.review_reason))}</p>` : ""}
+${e.description && e.description !== title ? `<p>${esc(e.description)}</p>` : ""}${files ? `<p>${t("expenses.receipt_files", { links: raw(fileLinks(files)) })}</p>` : ""}
+${e.body_text ? `<details><summary>${t("expenses.mail_text")}</summary><pre>${esc(e.body_text.slice(0, 6000))}</pre></details>` : ""}
 ${decisionForms(e, members, suggested)}</div>`;
 }
 
@@ -780,42 +800,45 @@ async function adminExpenses(env, user, url) {
   for (const e of queue) cards.push(expenseCard(e, files.get(e.id), members, names.get(e.member_id), await creditPeriod(env, e.purchase_date)));
   const byMonth = new Map();
   for (const e of done) { const k = e.period || (e.created_at || "").slice(0, 7); if (!byMonth.has(k)) byMonth.set(k, []); byMonth.get(k).push(e); }
-  const hist = [...byMonth.entries()].map(([p, list]) => `<h3>${esc(validPeriod(p) ? periodLabel(p) : p)}</h3><table class="t"><tr><th>#</th><th>Member</th><th>Vendor</th><th class="n">Amount</th><th>Status</th></tr>${list.map((e) => `<tr><td><a href="/expenses/${e.id}">${e.id}</a></td><td>${esc(names.get(e.member_id) || "?")}</td><td>${esc(e.vendor || "")}</td><td class="n">${e.cents ? money(e.cents) : ""}</td><td>${statusBadge(e.status)}</td></tr>`).join("")}</table>`).join("");
+  const hist = [...byMonth.entries()].map(([p, list]) => `<h3>${esc(validPeriod(p) ? periodLabel(p) : p)}</h3>${table(`<tr><th>#</th><th>${t("expenses.col_member")}</th><th>${t("expenses.col_vendor")}</th><th class="n">${t("expenses.col_amount")}</th><th>${t("expenses.col_status")}</th></tr>${list.map((e) => `<tr><td><a href="/expenses/${e.id}">${e.id}</a></td><td>${esc(names.get(e.member_id) || "?")}</td><td>${esc(e.vendor || "")}</td><td class="n">${e.cents ? money(e.cents) : ""}</td><td>${statusBadge(e.status)}</td></tr>`).join("")}`)}`).join("");
   const totals = (await env.DB.prepare("SELECT member_id, SUM(cents) AS c, COUNT(*) AS n FROM ledger WHERE kind = 'expense' AND member_id IS NOT NULL GROUP BY member_id ORDER BY c DESC").all()).results;
-  const totTbl = totals.length ? `<table class="t"><tr><th>Member</th><th class="n">Expenses credited</th><th class="n">#</th></tr>${totals.map((t) => `<tr><td>${esc(names.get(t.member_id) || "?")}</td><td class="n">${money(t.c)}</td><td class="n">${t.n}</td></tr>`).join("")}</table>` : `<p class="muted">None yet.</p>`;
+  const totTbl = totals.length ? table(`<tr><th>${t("expenses.col_member")}</th><th class="n">${t("expenses.col_credited")}</th><th class="n">#</th></tr>${totals.map((x) => `<tr><td>${esc(names.get(x.member_id) || "?")}</td><td class="n">${money(x.c)}</td><td class="n">${x.n}</td></tr>`).join("")}`) : `<p class="muted">${t("expenses.credits_empty")}</p>`;
   const cfg = await autoApproveConfig(env);
-  return layout("Expenses", `<h1>Expenses</h1>
-<p class="muted">Members forward receipts to expenses@bkindustrial.art or upload them. Auto-approve is <b>${cfg.on ? "on" : "off"}</b> up to ${money(cfg.max)} for verified members' shop project and operating expenses.</p>
-<h2>Waiting for review (${queue.length})</h2>${cards.join("") || `<p class="muted">Nothing waiting.</p>`}
-<h2>Credits by member</h2>${totTbl}
-<h2>Record an expense</h2><details><summary>Enter one for any member (e.g. your own purchases)</summary>${uploadForm(user, { action: "/expenses/new", members })}</details>
-<h2>History</h2>${hist || `<p class="muted">No decided expenses yet.</p>`}`, user);
+  return layout(plain("expenses.title"), `<h1>${t("expenses.title")}</h1>
+<p class="muted">${t(cfg.on ? "expenses.auto_on" : "expenses.auto_off", { amount: money(cfg.max) })}</p>
+<h2>${t("expenses.waiting", { count: queue.length })}</h2>${cards.join("") || `<p class="muted">${t("expenses.caught_up")}</p>`}
+<h2>${t("expenses.credits_heading")}</h2>${totTbl}
+<h2>${t("upload.record_title")}</h2><details><summary>${t("expenses.record_summary")}</summary>${uploadForm(user, { action: "/expenses/new", members })}</details>
+<h2>${t("expenses.history")}</h2>${hist || `<p class="muted">${t("expenses.history_empty")}</p>`}`, user);
 }
 
 async function adminExpenseDetail(env, user, id) {
   const e = await env.DB.prepare("SELECT * FROM expenses WHERE id = ?").bind(id).first();
-  if (!e) return layout("Not found", "<h1>Not found</h1>", user, { status: 404 });
+  if (!e) return notFound(user);
   const members = await membersList(env);
   const names = new Map(members.map((m) => [m.id, m.name]));
   const files = await filesFor(env, [id]);
   const led = await env.DB.prepare("SELECT id, period, cents FROM ledger WHERE source_ref = ?").bind(`expense:${id}`).first();
-  return layout(`Expense #${id}`, `<p><a href="/expenses">← Expenses</a></p>${expenseCard(e, files.get(id), members, names.get(e.member_id), await creditPeriod(env, e.purchase_date))}
-${led ? `<p class="muted">Ledger entry #${led.id}: ${money(led.cents)} credited to ${esc(periodLabel(led.period))}.</p>` : ""}
-${e.decided_by ? `<p class="muted">Decided by ${esc(e.decided_by)} at ${esc(e.decided_at || "")}${e.decision_note ? ` — ${esc(e.decision_note)}` : ""}</p>` : ""}`, user);
+  const when = e.decided_at || "";
+  const decided = !e.decided_by ? "" : e.decided_by === "auto" ? t("expenses.decided_auto", { when }) : e.decision_note ? t("expenses.decided_note", { who: e.decided_by, when, note: e.decision_note }) : t("expenses.decided", { who: e.decided_by, when });
+  return layout(plain("expenses.detail_title", { id }), `<p class="back"><a href="/expenses">${t("common.back_to", { page: plain("expenses.title") })}</a></p>${expenseCard(e, files.get(id), members, names.get(e.member_id), await creditPeriod(env, e.purchase_date))}
+${led ? `<p class="muted">${t("expenses.ledger_line", { id: led.id, amount: money(led.cents), month: periodLabel(led.period) })}</p>` : ""}
+${decided ? `<p class="muted">${decided}</p>` : ""}`, user);
 }
 
 async function adminDecision(request, env, user, id, action) {
-  if (!sameOrigin(request)) return new Response("Forbidden", { status: 403 });
+  if (!sameOrigin(request)) return new Response(plain("errors.forbidden"), { status: 403 });
   const e = await env.DB.prepare("SELECT id FROM expenses WHERE id = ?").bind(id).first();
-  if (!e) return layout("Not found", "<h1>Not found</h1>", user, { status: 404 });
+  if (!e) return notFound(user);
   const o = await form(request);
   if (action === "reject") { await rejectExpense(env, id, { by: user.email, note: (o.note || "").slice(0, 300) }); return redirect(`/expenses#e${id}`); }
   if (action === "reopen") { await reopenExpense(env, id); return redirect(`/expenses/${id}`); }
   const memberId = Number(o.member_id) || null;
   const cents = toCents(o.amount);
   const m = memberId ? await env.DB.prepare("SELECT id FROM members WHERE id = ?").bind(memberId).first() : null;
-  const err = !m ? "Choose a member." : !cents || cents <= 0 ? "Enter the amount." : o.period && !validPeriod(o.period) ? "Credit month must look like 2026-12." : o.date && !parseLooseDate(o.date) ? "Use a date like 2026-12-07." : "";
-  if (err) return layout("Can't approve", `<div class="banner danger">${esc(err)}</div><p><a href="/expenses/${id}">Back</a></p>`, user, { status: 400 });
+  const E = (key) => plain(`upload.errors.${key}`);
+  const err = !m ? E("member") : !cents || cents <= 0 ? E("amount_short") : o.period && !validPeriod(o.period) ? E("period") : o.date && !parseLooseDate(o.date) ? E("date") : "";
+  if (err) return layout(plain("decide.cant_approve"), `<div class="banner danger">${esc(err)}</div><p class="back"><a href="/expenses/${id}">${t("common.back")}</a></p>`, user, { status: 400 });
   await approveExpense(env, id, {
     by: user.email, memberId, cents, category: CATEGORIES[o.category] ? o.category : undefined,
     period: o.period || undefined, purchaseDate: parseLooseDate(o.date) || undefined, vendor: o.vendor ? o.vendor.slice(0, 120) : undefined,
@@ -833,7 +856,7 @@ export async function expensesRoute(request, env, ctx, user, url) {
   if (path === "/me/expenses" && method === "GET") return isAdmin ? redirect("/expenses") : myExpenses(env, user, url);
   if (path === "/me/expenses/new" && method === "GET") {
     if (isAdmin) return redirect("/expenses");
-    return layout("Submit an expense", `<h1>Submit an expense</h1><p class="muted">Shop projects and operating expenses only. It becomes a credit on your next invoice once approved.</p>${uploadForm(user, { action: "/me/expenses" })}`, user);
+    return layout(plain("upload.submit_title"), `<h1>${t("upload.submit_title")}</h1><p class="muted">${t("upload.submit_help")}</p>${uploadForm(user, { action: "/me/expenses" })}`, user);
   }
   if (path === "/me/expenses" && method === "POST") return isAdmin ? redirect("/expenses") : submitUpload(request, env, user, false);
   let m = /^\/files\/(\d+)$/.exec(path);

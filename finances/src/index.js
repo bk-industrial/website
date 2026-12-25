@@ -1,17 +1,18 @@
 // BKIA Finances: private dashboard that shadows the board's shared sheet with its own ledger, runs the expense
 // workflow and computes the monthly member invoice. Cloudflare Worker + D1 + KV (receipts) + send_email (sign-in).
 // Served at https://shop.bkindustrial.art/finances (the old finances.bkindustrial.art forwards there). Everything except sign-in, /healthz and /robots.txt needs a session.
-// Privacy: never log names, emails, amounts or payloads — only counts and error class names.
+// Privacy: never log names, emails, amounts or payloads. Only counts and error class names.
 import {
   BASE, PREFIX, OLD_HOST, SESSION_COOKIE, esc, money, toCents, nowIso, addMonths, periodLabel, validPeriod, sha256hex, randomToken, redirect,
-  sameOrigin, form, currentUser, memberByEmail, sendMail, layout,
+  sameOrigin, form, currentUser, memberByEmail, sendMail, layout, table,
 } from "./lib.js";
+import { t, plain, raw } from "./text.js";
 import { applyImport, processStaged, recomputeFor, validateLedgerRow, KINDS, ACCOUNTS, SOURCES, CONFIDENCE, LINES } from "./import.js";
 import { handleExpenseEmail, expensesRoute } from "./expenses.js";
 import { invoicesRoute, recomputeInvoices } from "./invoices.js";
 import {
   overviewPage, duesPage, landlordPage, depositsPage, comparePage, fundPage, badge, personalBadge, confBadge,
-  KIND_LABEL, ACCOUNT_LABEL, PAYS_LABEL, TYPE_LABEL, STATUS_LABEL, IN_KINDS, OUT_KINDS,
+  KIND_LABEL, ACCOUNT_LABEL, PAYS_LABEL, TYPE_LABEL, STATUS_LABEL, SOURCE_LABEL, CONFIDENCE_LABEL, LINE_LABEL, IN_KINDS, OUT_KINDS,
 } from "./views.js";
 
 const TOKEN_MS = 20 * 60 * 1000;
@@ -27,7 +28,7 @@ export default {
       return new Response(null, { status: ["GET", "HEAD"].includes(request.method) ? 301 : 308, headers: { location: to } });
     }
     // Under the shop's address the app lives at /finances; inside, routes keep their own paths.
-    if (url.pathname !== PREFIX && !url.pathname.startsWith(PREFIX + "/")) return new Response("Not found", { status: 404 });
+    if (url.pathname !== PREFIX && !url.pathname.startsWith(PREFIX + "/")) return new Response(plain("errors.not_found_title"), { status: 404 });
     const inner = new URL(url);
     inner.pathname = url.pathname.slice(PREFIX.length) || "/";
     const req = new Request(inner.toString(), request);
@@ -36,7 +37,7 @@ export default {
       res = await route(req, env, ctx);
     } catch (e) {
       console.log("error", errName(e));
-      res = layout("Something went wrong", `<h1>Something went wrong</h1><p>Please try again in a minute.</p><p><a href="/">Back</a></p>`, null, { status: 500 });
+      res = layout(plain("errors.title"), `<h1>${t("errors.title")}</h1><p>${t("errors.body")}</p><p class="back"><a href="/">${t("errors.back")}</a></p>`, null, { status: 500 });
     }
     return mount(res);
   },
@@ -77,7 +78,7 @@ async function route(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "") || "/";
   const method = request.method;
-  if (method === "POST" && !sameOrigin(request)) return new Response("Forbidden", { status: 403 });
+  if (method === "POST" && !sameOrigin(request)) return new Response(plain("errors.forbidden"), { status: 403 });
 
   // ---- public
   if (path === "/healthz") return new Response("ok", { headers: { "content-type": "text/plain", "cache-control": "no-store" } });
@@ -136,23 +137,24 @@ async function route(request, env, ctx) {
   return notFound(user);
 }
 
-const notFound = (user) => layout("Not found", `<h1>Not found</h1><p>That page isn't here. <a href="${user && user.role !== "admin" ? "/me" : "/"}">Go back</a>.</p>`, user, { status: 404 });
+const notFound = (user) => layout(plain("errors.not_found_title"), `<h1>${t("errors.not_found_title")}</h1><p>${t("errors.not_found_body", { link: raw(`<a href="${user && user.role !== "admin" ? "/me" : "/"}">${t("errors.go_back")}</a>`) })}</p>`, user, { status: 404 });
 const wide = (title, body, user, opts = {}) => layout(title, body, user, { wide: true, ...opts });
-const sel = (name, values, labels, current, blank = "") =>
-  `<select name="${name}">${blank !== null && blank !== undefined && blank !== false ? `<option value="">${esc(blank)}</option>` : ""}${values.map((v) => `<option value="${esc(v)}"${String(current ?? "") === String(v) ? " selected" : ""}>${esc(labels ? labels[v] || v : v)}</option>`).join("")}</select>`;
+// blank: HTML-safe text for an empty first option, or null for none.
+const sel = (name, values, labels, current, blank = null) =>
+  `<select name="${name}">${blank !== null ? `<option value="">${blank}</option>` : ""}${values.map((v) => `<option value="${esc(v)}"${String(current ?? "") === String(v) ? " selected" : ""}>${esc(labels ? labels[v] || v : v)}</option>`).join("")}</select>`;
 const dollars = (c) => (c === null || c === undefined ? "" : (c / 100).toFixed(2));
 
 // ---------- sign-in ----------
 function loginPage(url, status = 200) {
-  const err = url.searchParams.get("e") ? `<div class="banner danger">That sign-in link expired or was already used. Ask for a new one.</div>` : "";
-  return layout("Sign in", `${err}<h1>Sign in</h1><p>BKIA Finances is private. Enter your email and we'll send you a sign-in link if you're a member or an admin.</p>
-<form method="post" action="/login"><label for="email">Email</label><input type="email" id="email" name="email" required autocomplete="email"><button class="btn primary" type="submit">Email me a link</button></form>`, null, { status });
+  const err = url.searchParams.get("e") ? `<div class="banner danger">${t("signin.expired")}</div>` : "";
+  return layout(plain("signin.title"), `${err}<h1>${t("signin.title")}</h1><p>${t("signin.intro")}</p>
+<form method="post" action="/login"><label for="email">${t("signin.email_label")}</label><input type="email" id="email" name="email" required autocomplete="email"><button class="btn primary" type="submit">${t("signin.submit")}</button></form>`, null, { status });
 }
 
 async function loginPost(request, env, ctx) {
   const f = await form(request);
   const email = String(f.email || "").trim().toLowerCase();
-  const msg = layout("Check your email", `<h1>Check your email</h1><p>If that address belongs to a BKIA member or admin, a sign-in link is on its way. It works for 20 minutes.</p><p><a href="/login">Back</a></p>`, null);
+  const msg = layout(plain("signin.check_title"), `<h1>${t("signin.check_title")}</h1><p>${t("signin.check_body")}</p><p class="back"><a href="/login">${t("signin.back")}</a></p>`, null);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return msg;
   const admin = await env.DB.prepare("SELECT email FROM admin_emails WHERE email = ?").bind(email).first();
   if (!admin && !(await memberByEmail(env, email))) return msg;
@@ -161,20 +163,20 @@ async function loginPost(request, env, ctx) {
   if (recent.n >= 3) return msg;
   const token = randomToken();
   await env.DB.prepare("INSERT INTO login_tokens (token_hash, email, expires_at) VALUES (?,?,?)").bind(await sha256hex(token), email, Date.now() + TOKEN_MS).run();
-  ctx.waitUntil(sendMail(env, email, "Sign in to BKIA Finances", `Open this link to sign in to BKIA Finances. It works for 20 minutes.\n\n${BASE}/verify?t=${token}\n\nIf you didn't ask for this, ignore this email.`));
+  ctx.waitUntil(sendMail(env, email, plain("signin.mail_subject"), plain("signin.mail_body", { link: `${BASE}/verify?t=${token}` })));
   return msg;
 }
 
 function verifyForm(url) {
-  const t = url.searchParams.get("t") || "";
-  return layout("Sign in", `<h1>Sign in to BKIA Finances</h1><form method="post" action="/verify"><input type="hidden" name="t" value="${esc(t)}"><button class="btn primary" type="submit">Sign in</button></form>`, null);
+  const token = url.searchParams.get("t") || "";
+  return layout(plain("signin.title"), `<h1>${t("signin.verify_heading")}</h1><form method="post" action="/verify"><input type="hidden" name="t" value="${esc(token)}"><button class="btn primary" type="submit">${t("signin.verify_button")}</button></form>`, null);
 }
 
 async function verifyPost(request, env) {
   const f = await form(request);
-  const t = String(f.t || "");
-  if (!/^[a-f0-9]{64}$/.test(t)) return redirect("/login?e=1");
-  const row = await env.DB.prepare("DELETE FROM login_tokens WHERE token_hash = ? AND expires_at > ? RETURNING email").bind(await sha256hex(t), Date.now()).first();
+  const token = String(f.t || "");
+  if (!/^[a-f0-9]{64}$/.test(token)) return redirect("/login?e=1");
+  const row = await env.DB.prepare("DELETE FROM login_tokens WHERE token_hash = ? AND expires_at > ? RETURNING email").bind(await sha256hex(token), Date.now()).first();
   if (!row) return redirect("/login?e=1");
   const admin = await env.DB.prepare("SELECT email FROM admin_emails WHERE email = ?").bind(row.email).first();
   const member = admin ? null : await memberByEmail(env, row.email);
@@ -216,23 +218,24 @@ async function ledgerList(env, user, url) {
   const outBiz = rows.filter((r) => OUT_KINDS.includes(r.kind) && !r.personal).reduce((a, r) => a + r.cents, 0);
   const outPer = rows.filter((r) => OUT_KINDS.includes(r.kind) && r.personal).reduce((a, r) => a + r.cents, 0);
   const filters = `<form class="inline noprint" method="get" action="/ledger">
-<label>Month<br><input type="month" name="m" value="${esc(validPeriod(m) ? m : "")}"></label>
-<label>Kind<br>${sel("kind", KINDS, KIND_LABEL, kind, "All kinds")}</label>
-<label>Member<br><select name="member"><option value="">Everyone</option><option value="none"${member === "none" ? " selected" : ""}>Not matched to a member</option>${members.map((x) => `<option value="${x.id}"${String(x.id) === member ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
-<button class="btn small dark" type="submit">Filter</button> <a class="btn small" href="/ledger">Clear</a> <a class="btn small primary" href="/ledger/new">Add entry</a></form>`;
+<label>${t("ledger.month")}<br><input type="month" name="m" value="${esc(validPeriod(m) ? m : "")}"></label>
+<label>${t("ledger.kind")}<br>${sel("kind", KINDS, KIND_LABEL, kind, t("ledger.all_kinds"))}</label>
+<label>${t("ledger.member")}<br><select name="member"><option value="">${t("ledger.everyone")}</option><option value="none"${member === "none" ? " selected" : ""}>${t("ledger.unmatched")}</option>${members.map((x) => `<option value="${x.id}"${String(x.id) === member ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+<button class="btn small dark" type="submit">${t("ledger.filter")}</button> <a class="btn small" href="/ledger">${t("ledger.clear")}</a> <a class="btn small primary" href="/ledger/new">${t("ledger.add")}</a></form>`;
   const tr = rows.map((r) => {
     const s = signed(r);
-    return `<tr><td>${esc(r.txn_date)}</td><td>${esc(r.period)}</td><td>${esc(KIND_LABEL[r.kind] || r.kind)}${r.line ? ` <span class="muted">· ${esc(r.line)}${r.suite ? " " + esc(r.suite) : ""}</span>` : ""}</td>
-<td>${r.member_name ? `<a href="/members/${r.member_id}">${esc(r.member_name)}</a>` : `<span class="muted">${esc(r.counterparty || "—")}</span>`}</td>
+    return `<tr><td>${esc(r.txn_date)}</td><td>${esc(r.period)}</td><td>${esc(KIND_LABEL[r.kind] || r.kind)}${r.line ? ` <span class="muted">· ${esc(LINE_LABEL[r.line] || r.line)}${r.suite ? " " + esc(r.suite) : ""}</span>` : ""}</td>
+<td>${r.member_name ? `<a href="/members/${r.member_id}">${esc(r.member_name)}</a>` : `<span class="muted">${esc(r.counterparty || "")}</span>`}</td>
 <td class="n">${s === null ? `<span class="muted">${money(r.cents)}</span>` : money(s)}</td><td>${esc(ACCOUNT_LABEL[r.account] || r.account)}${r.personal ? " " + personalBadge() : ""}${confBadge(r.confidence)}</td>
-<td class="muted">${esc(r.source)}${r.note ? ` · ${esc(r.note.slice(0, 80))}` : ""}</td><td><a href="/ledger/${r.id}">${r.expense_id ? "View" : "Edit"}</a></td></tr>`;
+<td class="muted">${esc(SOURCE_LABEL[r.source] || r.source)}${r.note ? ` · ${esc(r.note.slice(0, 80))}` : ""}</td><td><a href="/ledger/${r.id}">${t(r.expense_id ? "ledger.view" : "ledger.edit")}</a></td></tr>`;
   }).join("");
-  const saved = /^\d+$/.test(url.searchParams.get("saved") || "") ? `<div class="banner">Saved entry #${esc(url.searchParams.get("saved"))}.</div>` : "";
-  const body = `${saved}<h1>Ledger</h1><p class="muted">Every entry the dashboard knows about, newest first. Money in shows positive, money out negative; landlord bills and member expense credits are shown grey (they are not money moving).</p>${filters}
-<div class="tiles"><div class="tile"><small>Money in · business</small><b>${money(inBiz)}</b></div><div class="tile"><small>Money out · business</small><b>${money(outBiz)}</b></div><div class="tile info"><small>Gabe's personal · in / out</small><b>${money(inPer)} / ${money(outPer)}</b><small>reconciled separately</small></div></div>
-<div class="scroll"><table class="t"><thead><tr><th>Date</th><th>For</th><th>What</th><th>Who</th><th class="n">Amount</th><th>Account</th><th>Source · note</th><th></th></tr></thead><tbody>${tr || `<tr><td colspan="8" class="muted">No entries match.</td></tr>`}</tbody></table></div>
-${more ? `<p class="muted">Showing the newest 500. Narrow the filters to see more.</p>` : ""}`;
-  return wide("Ledger", body, user);
+  const saved = /^\d+$/.test(url.searchParams.get("saved") || "") ? `<div class="banner">${t("ledger.saved", { id: url.searchParams.get("saved") })}</div>` : "";
+  const cols = ["ledger.col_date", "ledger.col_for", "ledger.col_what", "ledger.col_who", "ledger.col_amount", "ledger.col_account", "ledger.col_source", ""];
+  const body = `${saved}<h1>${t("ledger.title")}</h1><p class="muted">${t("ledger.help")}</p>${filters}
+<div class="tiles"><div class="tile"><small>${t("ledger.in_business")}</small><b>${money(inBiz)}</b></div><div class="tile"><small>${t("ledger.out_business")}</small><b>${money(outBiz)}</b></div><div class="tile info"><small>${t("ledger.personal")}</small><b>${t("ledger.in_out", { in: money(inPer), out: money(outPer) })}</b><small>${t("overview.reconciled_separately")}</small></div></div>
+${table(`<thead><tr>${cols.map((k, i) => `<th${i === 4 ? ' class="n"' : ""}>${k ? t(k) : ""}</th>`).join("")}</tr></thead><tbody>${tr || `<tr><td colspan="8" class="muted">${t("ledger.empty")}</td></tr>`}</tbody>`)}
+${more ? `<p class="muted">${t("ledger.more")}</p>` : ""}`;
+  return wide(plain("ledger.title"), body, user);
 }
 
 async function ledgerForm(env, user, id, url, values = null, errors = []) {
@@ -244,24 +247,25 @@ async function ledgerForm(env, user, id, url, values = null, errors = []) {
   const members = await membersAll(env);
   const v = values || (row ? { date: row.txn_date, period: row.period, kind: row.kind, member: row.member_id, counterparty: row.counterparty, amount: dollars(row.cents), account: row.account, source: row.source, confidence: row.confidence, personal: row.personal, suite: row.suite, invoice_no: row.invoice_no, line: row.line, ref: row.source_ref, note: row.note } : { date: "", period: url.searchParams.get("m") || "", kind: url.searchParams.get("kind") || "dues", account: "amex_business", source: "manual", confidence: "confirmed" });
   if (row && row.expense_id) {
-    return wide("Ledger entry", `<h1>Ledger entry #${row.id}</h1><div class="banner">This entry comes from expense #${row.expense_id}. Change or reject it on the <a href="/expenses">Expenses</a> page so the two stay in step.</div>
-<table class="t"><tr><th>Date</th><td>${esc(row.txn_date)}</td></tr><tr><th>Credits month</th><td>${esc(row.period)}</td></tr><tr><th>Member</th><td>${esc((members.find((x) => x.id === row.member_id) || {}).name || "—")}</td></tr><tr><th>Amount</th><td>${money(row.cents)}</td></tr><tr><th>Note</th><td>${esc(row.note || "")}</td></tr></table><p><a href="/ledger">Back to the ledger</a></p>`, user);
+    const r = (key, val) => `<tr><th>${t(key)}</th><td>${val}</td></tr>`;
+    return wide(plain("ledger_form.entry_title"), `<h1>${t("ledger_form.entry_heading", { id: row.id })}</h1><div class="banner">${t("ledger_form.from_expense", { id: row.expense_id, link: raw(`<a href="/expenses">${t("nav.expenses")}</a>`) })}</div>
+${table(`${r("ledger_form.date", esc(row.txn_date))}${r("ledger_form.credits_month", esc(row.period))}${r("ledger_form.member", esc((members.find((x) => x.id === row.member_id) || {}).name || ""))}${r("ledger_form.amount_plain", money(row.cents))}${r("ledger_form.note", esc(row.note || ""))}`)}<p class="back"><a href="/ledger">${t("ledger_form.back")}</a></p>`, user);
   }
-  const inp = (name, label, type = "text", extra = "") => `<label>${label}<input type="${type}" name="${name}" value="${esc(v[name] ?? "")}"${extra}></label>`;
-  const errs = errors.length ? `<div class="banner danger"><b>Not saved.</b><br>${errors.map(esc).join("<br>")}</div>` : "";
-  const body = `<h1>${row ? `Ledger entry #${row.id}` : "Add a ledger entry"}</h1>${errs}
+  const inp = (name, key, type = "text", extra = "") => `<label>${t(key)}<input type="${type}" name="${name}" value="${esc(v[name] ?? "")}"${extra}></label>`;
+  const errs = errors.length ? `<div class="banner danger"><b>${t("ledger_form.not_saved")}</b><br>${errors.map(esc).join("<br>")}</div>` : "";
+  const body = `<h1>${row ? t("ledger_form.entry_heading", { id: row.id }) : t("ledger_form.add_heading")}</h1>${errs}
 <form method="post" action="${row ? `/ledger/${row.id}` : "/ledger/new"}">
-<div class="row2">${inp("date", "Date", "date", " required")}${inp("period", "For month (YYYY-MM; blank = month of the date)", "month")}</div>
-<div class="row2"><label>Kind${sel("kind", KINDS, KIND_LABEL, v.kind, null)}</label><label>Amount ($, always positive)<input type="text" inputmode="decimal" name="amount" value="${esc(v.amount ?? "")}" required></label></div>
-<div class="row2"><label>Member<select name="member"><option value="">— none —</option>${members.map((x) => `<option value="${x.id}"${String(x.id) === String(v.member ?? "") ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>${inp("counterparty", "Counterparty (name on the alert or bill)")}</div>
-<div class="row2"><label>Account${sel("account", ACCOUNTS, ACCOUNT_LABEL, v.account, null)}</label><label>Source${sel("source", SOURCES, null, v.source, null)}</label></div>
-<div class="row2"><label>Confidence${sel("confidence", CONFIDENCE, null, v.confidence, null)}</label><label><input type="checkbox" name="personal" value="1"${v.personal && v.personal !== "0" ? " checked" : ""}> Landed in / paid from Gabe's personal account</label></div>
-<details${v.suite || v.invoice_no || v.line ? " open" : ""}><summary>Landlord bill details</summary><div class="row2">${inp("suite", "Suite")}${inp("invoice_no", "Invoice no.")}</div><label>Line${sel("line", LINES, null, v.line, "—")}</label></details>
-${inp("ref", "Source ref (unique; used to skip duplicates on re-import)")}
-<label>Note<textarea name="note">${esc(v.note ?? "")}</textarea></label>
-<button class="btn small primary" type="submit">${row ? "Save" : "Add entry"}</button> <a class="btn small" href="/ledger">Cancel</a></form>
-${row ? `<h2>Delete</h2><form method="post" action="/ledger/${row.id}/delete" onsubmit="return confirm('Delete this ledger entry? This can\\'t be undone.')"><label><input type="checkbox" name="confirm" value="yes" required> Yes, delete entry #${row.id}</label><button class="btn small danger" type="submit">Delete entry</button></form>` : ""}`;
-  return wide(row ? "Ledger entry" : "Add entry", body, user, { status: errors.length ? 400 : 200 });
+<div class="row2">${inp("date", "ledger_form.date", "date", " required")}${inp("period", "ledger_form.period", "month")}</div>
+<div class="row2"><label>${t("ledger_form.kind")}${sel("kind", KINDS, KIND_LABEL, v.kind)}</label><label>${t("ledger_form.amount")}<input type="text" inputmode="decimal" name="amount" value="${esc(v.amount ?? "")}" required></label></div>
+<div class="row2"><label>${t("ledger_form.member")}<select name="member"><option value="">${t("common.none_option")}</option>${members.map((x) => `<option value="${x.id}"${String(x.id) === String(v.member ?? "") ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>${inp("counterparty", "ledger_form.counterparty")}</div>
+<div class="row2"><label>${t("ledger_form.account")}${sel("account", ACCOUNTS, ACCOUNT_LABEL, v.account)}</label><label>${t("ledger_form.source")}${sel("source", SOURCES, SOURCE_LABEL, v.source)}</label></div>
+<div class="row2"><label>${t("ledger_form.confidence")}${sel("confidence", CONFIDENCE, CONFIDENCE_LABEL, v.confidence)}</label><label><input type="checkbox" name="personal" value="1"${v.personal && v.personal !== "0" ? " checked" : ""}> ${t("ledger_form.personal")}</label></div>
+<details${v.suite || v.invoice_no || v.line ? " open" : ""}><summary>${t("ledger_form.bill_details")}</summary><div class="row2">${inp("suite", "ledger_form.suite")}${inp("invoice_no", "ledger_form.invoice_no")}</div><label>${t("ledger_form.line")}${sel("line", LINES, LINE_LABEL, v.line, t("common.none_option"))}</label></details>
+${inp("ref", "ledger_form.ref")}
+<label>${t("ledger_form.note")}<textarea name="note">${esc(v.note ?? "")}</textarea></label>
+<button class="btn small primary" type="submit">${t(row ? "ledger_form.save" : "ledger_form.add")}</button> <a class="btn small" href="/ledger">${t("ledger_form.cancel")}</a></form>
+${row ? `<h2>${t("ledger_form.delete_heading")}</h2><form method="post" action="/ledger/${row.id}/delete" onsubmit="return confirm(${esc(JSON.stringify(plain("ledger_form.delete_confirm")))})"><label><input type="checkbox" name="confirm" value="yes" required> ${t("ledger_form.delete_check", { id: row.id })}</label><button class="btn small danger" type="submit">${t("ledger_form.delete_button")}</button></form>` : ""}`;
+  return wide(plain(row ? "ledger_form.entry_title" : "ledger_form.add_title"), body, user, { status: errors.length ? 400 : 200 });
 }
 
 async function ledgerSave(request, env, user, id) {
@@ -274,7 +278,7 @@ async function ledgerSave(request, env, user, id) {
   const row = validateLedgerRow(f, (x) => (ids.has(String(x)) ? Number(x) : null), (field, what) => errors.push(`${field}: ${what}`));
   if (row && row.source_ref) {
     const dup = await env.DB.prepare("SELECT id FROM ledger WHERE source_ref = ? AND id != ?").bind(row.source_ref, id || 0).first();
-    if (dup) errors.push(`ref: entry #${dup.id} already uses that ref`);
+    if (dup) errors.push(plain("import.errors.ref_taken", { id: dup.id }));
   }
   if (!row || errors.length) return ledgerForm(env, user, id, new URL(request.url), f, errors);
   const cols = ["txn_date", "period", "kind", "member_id", "counterparty", "cents", "account", "source", "confidence", "personal", "suite", "invoice_no", "line", "note", "source_ref"];
@@ -303,27 +307,30 @@ async function ledgerDelete(request, env, user, id) {
 // ---------- members ----------
 async function membersList(env, user, url) {
   const members = await membersAll(env);
-  const err = url.searchParams.get("e") === "name" ? `<div class="banner danger">A member needs a name that isn't already used.</div>` : "";
-  const tr = members.map((x) => `<tr><td><a href="/members/${x.id}">${esc(x.name)}</a>${x.short ? ` <span class="muted">(${esc(x.short)})</span>` : ""}</td><td>${esc(TYPE_LABEL[x.type] || x.type)}</td>${`<td class="n">${money(x.dues_cents)}</td>`}<td>${esc(PAYS_LABEL[x.pays_by] || x.pays_by)}</td><td>${badge(STATUS_LABEL[x.status] || x.status, x.status === "active" ? "ok" : x.status === "left" ? "mute" : "warn")}</td><td class="n">${x.deposit_cents === null ? "—" : money(x.deposit_cents)}</td><td class="n">${x.split_weight ?? "—"}</td><td>${x.status === "left" ? `<span class="muted">left — can't sign in</span>` : x.email ? badge("can sign in", "info") : `<span class="muted">no email</span>`}</td></tr>`).join("");
-  const body = `${err}<h1>Members</h1>
-<div class="scroll"><table class="t"><thead><tr><th>Name</th><th>Type</th><th class="n">Dues</th><th>Pays by</th><th>Status</th><th class="n">Deposit</th><th class="n">Split</th><th>Sign-in</th></tr></thead><tbody>${tr || `<tr><td colspan="8" class="muted">No members yet. Add one below or load the roster on <a href="/import">Import</a>.</td></tr>`}</tbody></table></div>
-<details><summary>Add a member</summary><div class="card">${memberFields(null)}<p class="muted">You can set email, deposit and the rest after adding.</p></div></details>`;
-  return wide("Members", body, user);
+  const err = url.searchParams.get("e") === "name" ? `<div class="banner danger">${t("members.name_taken")}</div>` : "";
+  const signIn = (x) => (x.status === "left" ? `<span class="muted">${t("members.left")}</span>` : x.email ? badge(t("members.can_sign_in"), "info") : `<span class="muted">${t("members.no_email")}</span>`);
+  const tr = members.map((x) => `<tr><td><a href="/members/${x.id}">${esc(x.name)}</a>${x.short ? ` <span class="muted">(${esc(x.short)})</span>` : ""}</td><td>${esc(TYPE_LABEL[x.type] || x.type)}</td><td class="n">${money(x.dues_cents)}</td><td>${esc(PAYS_LABEL[x.pays_by] || x.pays_by)}</td><td>${badge(esc(STATUS_LABEL[x.status] || x.status), x.status === "active" ? "ok" : x.status === "left" ? "mute" : "warn")}</td><td class="n">${x.deposit_cents === null ? "" : money(x.deposit_cents)}</td><td class="n">${x.split_weight ?? ""}</td><td>${signIn(x)}</td></tr>`).join("");
+  const cols = [["members.col_name"], ["members.col_type"], ["members.col_dues", "n"], ["members.col_pays_by"], ["members.col_status"], ["members.col_deposit", "n"], ["members.col_split", "n"], ["members.col_sign_in"]];
+  const body = `${err}<h1>${t("members.title")}</h1>
+${table(`<thead><tr>${cols.map(([k, c]) => `<th${c ? ` class="${c}"` : ""}>${t(k)}</th>`).join("")}</tr></thead><tbody>${tr || `<tr><td colspan="8" class="muted">${t("members.empty", { link: raw(`<a href="/import">${t("nav.import")}</a>`) })}</td></tr>`}</tbody>`)}
+<details><summary>${t("members.add")}</summary><div class="card">${memberFields(null)}<p class="muted">${t("members.add_help")}</p></div></details>`;
+  return wide(plain("members.title"), body, user);
 }
 
 function memberFields(x) {
   const v = (k) => esc(x ? x[k] ?? "" : "");
-  if (!x) return `<form method="post" action="/members/new"><label>Name<input type="text" name="name" required></label><div class="row2"><label>Type${sel("type", Object.keys(TYPE_LABEL), TYPE_LABEL, "full", null)}</label><label>Monthly dues ($)<input type="text" inputmode="decimal" name="dues" required></label></div><button class="btn small primary" type="submit">Add member</button></form>`;
+  const F = (key) => t(`member_form.${key}`);
+  if (!x) return `<form method="post" action="/members/new"><label>${F("name")}<input type="text" name="name" required></label><div class="row2"><label>${F("type")}${sel("type", Object.keys(TYPE_LABEL), TYPE_LABEL, "full")}</label><label>${F("dues")}<input type="text" inputmode="decimal" name="dues" required></label></div><button class="btn small primary" type="submit">${F("add")}</button></form>`;
   return `<form method="post" action="/members/${x.id}">
-<div class="row2"><label>Name<input type="text" name="name" value="${v("name")}" required></label><label>Name in the sheet<input type="text" name="short" value="${v("short")}"></label></div>
-<label>Email (for sign-in and forwarded receipts)<input type="email" name="email" value="${v("email")}"></label>
-<div class="row2"><label>Other emails they send from (one per line)<textarea name="emails_extra">${v("emails_extra")}</textarea></label><label>Names on payment alerts (one per line)<textarea name="aliases">${v("aliases")}</textarea></label></div>
-<div class="row2"><label>Type${sel("type", Object.keys(TYPE_LABEL), TYPE_LABEL, x.type, null)}</label><label>Monthly dues ($)<input type="text" inputmode="decimal" name="dues" value="${dollars(x.dues_cents)}" required></label></div>
-<div class="row2"><label>Pays by${sel("pays_by", Object.keys(PAYS_LABEL), PAYS_LABEL, x.pays_by, null)}</label><label>Status${sel("status", Object.keys(STATUS_LABEL), STATUS_LABEL, x.status, null)}</label></div>
-<div class="row2"><label>Deposit per roster ($)<input type="text" inputmode="decimal" name="deposit" value="${dollars(x.deposit_cents)}"></label><label>Split weight (member invoice)<input type="text" inputmode="decimal" name="split_weight" value="${v("split_weight")}"></label></div>
-<div class="row2"><label>Sort order<input type="number" name="sort" value="${v("sort")}"></label><span></span></div>
-<label>Notes<textarea name="notes">${v("notes")}</textarea></label>
-<button class="btn small primary" type="submit">Save member</button></form>`;
+<div class="row2"><label>${F("name")}<input type="text" name="name" value="${v("name")}" required></label><label>${F("short")}<input type="text" name="short" value="${v("short")}"></label></div>
+<label>${F("email")}<input type="email" name="email" value="${v("email")}"></label>
+<div class="row2"><label>${F("emails_extra")}<textarea name="emails_extra">${v("emails_extra")}</textarea></label><label>${F("aliases")}<textarea name="aliases">${v("aliases")}</textarea></label></div>
+<div class="row2"><label>${F("type")}${sel("type", Object.keys(TYPE_LABEL), TYPE_LABEL, x.type)}</label><label>${F("dues")}<input type="text" inputmode="decimal" name="dues" value="${dollars(x.dues_cents)}" required></label></div>
+<div class="row2"><label>${F("pays_by")}${sel("pays_by", Object.keys(PAYS_LABEL), PAYS_LABEL, x.pays_by)}</label><label>${F("status")}${sel("status", Object.keys(STATUS_LABEL), STATUS_LABEL, x.status)}</label></div>
+<div class="row2"><label>${F("deposit")}<input type="text" inputmode="decimal" name="deposit" value="${dollars(x.deposit_cents)}"></label><label>${F("split_weight")}<input type="text" inputmode="decimal" name="split_weight" value="${v("split_weight")}"></label></div>
+<div class="row2"><label>${F("sort")}<input type="number" name="sort" value="${v("sort")}"></label><span></span></div>
+<label>${F("notes")}<textarea name="notes">${v("notes")}</textarea></label>
+<button class="btn small primary" type="submit">${F("save")}</button></form>`;
 }
 
 async function memberCreate(request, env) {
@@ -345,15 +352,17 @@ async function memberPage(env, user, id, url, errors = []) {
   const paid = new Map((await env.DB.prepare("SELECT period, SUM(cents) AS c FROM ledger WHERE member_id = ? AND kind IN ('dues','dues_offset') GROUP BY period").bind(id).all()).results.map((r) => [r.period, r.c]));
   const periods = [...new Set([...exp.map((e) => e.period), ...paid.keys()])].sort().reverse();
   const expMap = new Map(exp.map((e) => [e.period, e]));
-  const saved = url.searchParams.get("ok") ? `<div class="banner">Saved.</div>` : "";
-  const errs = errors.length || url.searchParams.get("e") ? `<div class="banner danger">${errors.length ? errors.map(esc).join("<br>") : "Not saved: check the month and amount."}</div>` : "";
+  const saved = url.searchParams.get("ok") ? `<div class="banner">${t("member.saved")}</div>` : "";
+  const errs = errors.length || url.searchParams.get("e") ? `<div class="banner danger">${errors.length ? errors.map(esc).join("<br>") : t("member.not_saved")}</div>` : "";
   const now = new Date().toISOString().slice(0, 7);
-  const body = `${saved}${errs}<h1>${esc(x.name)}</h1><p class="muted">${esc(TYPE_LABEL[x.type])} · ${money(x.dues_cents)}/month · ${esc(PAYS_LABEL[x.pays_by])} · ${badge(STATUS_LABEL[x.status], x.status === "active" ? "ok" : "warn")} · <a href="/ledger?member=${x.id}">ledger entries</a></p>
-<h2>What they owe each month</h2>
-<div class="scroll"><table class="t"><thead><tr><th>Month</th><th class="n">Expected</th><th class="n">Received</th><th>Note</th></tr></thead><tbody>${periods.map((p) => { const e = expMap.get(p); const r = paid.get(p) || 0; return `<tr><td><a href="/dues?m=${p}">${esc(periodLabel(p))}</a></td><td class="n">${e ? money(e.cents) : "—"}</td><td class="n">${r ? money(r) : "—"} ${e && e.cents > 0 ? (r >= e.cents ? badge("paid", "ok") : r > 0 ? badge("partial", "warn") : "") : ""}</td><td class="muted">${esc(e ? e.note || "" : "")}</td></tr>`; }).join("") || `<tr><td colspan="4" class="muted">Nothing set yet.</td></tr>`}</tbody></table></div>
-<div class="row2"><form method="post" action="/members/${x.id}/expected" class="card"><b>Set one month</b><label>Month<input type="month" name="period" value="${now}" required></label><label>Amount ($; blank removes the month)<input type="text" inputmode="decimal" name="amount" value="${dollars(x.dues_cents)}"></label><label>Note<input type="text" name="note"></label><button class="btn small dark" type="submit">Set</button></form>
-<form method="post" action="/members/${x.id}/fill" class="card"><b>Fill from dues (${money(x.dues_cents)})</b><label>From month<input type="month" name="from" value="${now}" required></label><label>To month<input type="month" name="to" value="${addMonths(now, 2)}" required></label><label><input type="checkbox" name="overwrite" value="1"> Replace months already set</label><button class="btn small dark" type="submit">Fill</button></form></div>
-<h2>Details</h2><div class="card">${memberFields(x)}</div>`;
+  const facts = [esc(TYPE_LABEL[x.type] || x.type), t("member.per_month", { amount: money(x.dues_cents) }), esc(PAYS_LABEL[x.pays_by] || x.pays_by), badge(esc(STATUS_LABEL[x.status] || x.status), x.status === "active" ? "ok" : "warn"), `<a href="/ledger?member=${x.id}">${t("member.ledger_link")}</a>`].join(" · ");
+  const owes = periods.map((p) => { const e = expMap.get(p); const r = paid.get(p) || 0; return `<tr><td><a href="/dues?m=${p}">${esc(periodLabel(p))}</a></td><td class="n">${e ? money(e.cents) : ""}</td><td class="n">${r ? money(r) : ""} ${e && e.cents > 0 ? (r >= e.cents ? badge(t("member.paid"), "ok") : r > 0 ? badge(t("member.partial"), "warn") : "") : ""}</td><td class="muted">${esc(e ? e.note || "" : "")}</td></tr>`; }).join("");
+  const body = `${saved}${errs}<h1>${esc(x.name)}</h1><p class="muted">${facts}</p>
+<h2>${t("member.owes_heading")}</h2>
+${table(`<thead><tr><th>${t("member.col_month")}</th><th class="n">${t("member.col_expected")}</th><th class="n">${t("member.col_received")}</th><th>${t("member.col_note")}</th></tr></thead><tbody>${owes || `<tr><td colspan="4" class="muted">${t("member.empty")}</td></tr>`}</tbody>`)}
+<div class="row2"><form method="post" action="/members/${x.id}/expected" class="card"><b>${t("member.set_heading")}</b><label>${t("member.month")}<input type="month" name="period" value="${now}" required></label><label>${t("member.amount")}<input type="text" inputmode="decimal" name="amount" value="${dollars(x.dues_cents)}"></label><label>${t("member.note")}<input type="text" name="note"></label><button class="btn small dark" type="submit">${t("member.set")}</button></form>
+<form method="post" action="/members/${x.id}/fill" class="card"><b>${t("member.fill_heading", { amount: money(x.dues_cents) })}</b><label>${t("member.from")}<input type="month" name="from" value="${now}" required></label><label>${t("member.to")}<input type="month" name="to" value="${addMonths(now, 2)}" required></label><label><input type="checkbox" name="overwrite" value="1"> ${t("member.overwrite")}</label><button class="btn small dark" type="submit">${t("member.fill")}</button></form></div>
+<h2>${t("member.details")}</h2><div class="card">${memberFields(x)}</div>`;
   return wide(x.name, body, user, { status: errors.length ? 400 : 200 });
 }
 
@@ -363,16 +372,16 @@ async function memberSave(request, env, user, id) {
   const f = await form(request);
   const errors = [];
   const name = String(f.name || "").slice(0, 120);
-  if (!name) errors.push("Name is required.");
-  else if (await env.DB.prepare("SELECT id FROM members WHERE lower(name) = lower(?) AND id != ?").bind(name, id).first()) errors.push("Another member already has that name.");
+  if (!name) errors.push(plain("member.errors.name_required"));
+  else if (await env.DB.prepare("SELECT id FROM members WHERE lower(name) = lower(?) AND id != ?").bind(name, id).first()) errors.push(plain("member.errors.name_taken"));
   const email = String(f.email || "").toLowerCase();
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push("Email doesn't look right.");
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push(plain("member.errors.email"));
   const dues = toCents(f.dues);
-  if (dues === null || dues < 0) errors.push("Dues must be an amount.");
+  if (dues === null || dues < 0) errors.push(plain("member.errors.dues"));
   const deposit = f.deposit ? toCents(f.deposit) : null;
-  if (f.deposit && (deposit === null || deposit < 0)) errors.push("Deposit must be an amount.");
+  if (f.deposit && (deposit === null || deposit < 0)) errors.push(plain("member.errors.deposit"));
   const weight = f.split_weight ? Number(f.split_weight) : null;
-  if (f.split_weight && !(Number.isFinite(weight) && weight >= 0)) errors.push("Split weight must be a number.");
+  if (f.split_weight && !(Number.isFinite(weight) && weight >= 0)) errors.push(plain("member.errors.split_weight"));
   const pick = (k, list, cur) => (list.includes(f[k]) ? f[k] : cur);
   if (errors.length) return memberPage(env, user, id, new URL(request.url), errors);
   const lines = (s) => String(s || "").split(/\r?\n/).map((t) => t.trim()).filter(Boolean).join("\n") || null;
@@ -418,46 +427,48 @@ async function expectedFill(request, env, user, id) {
 export function summaryLine(s) {
   if (!s || typeof s !== "object") return "";
   const parts = [];
-  if (s.members && (s.members.inserted || s.members.updated)) parts.push(`members +${s.members.inserted} new, ${s.members.updated} updated`);
-  if (s.expected && s.expected.upserted) parts.push(`${s.expected.upserted} expected amounts`);
-  if (s.ledger && (s.ledger.inserted || s.ledger.updated || s.ledger.skipped || s.ledger.deleted)) parts.push(`ledger +${s.ledger.inserted} new, ${s.ledger.updated} updated, ${s.ledger.skipped} unchanged${s.ledger.deleted ? `, ${s.ledger.deleted} deleted` : ""}`);
-  if (s.sheet && (s.sheet.inserted || s.sheet.deleted)) parts.push(`sheet snapshot ${s.sheet.inserted} rows (replaced ${s.sheet.deleted})`);
-  if (s.recomputed && s.recomputed.length) parts.push(`member invoice recomputed for ${s.recomputed.join(", ")}`);
+  const S = (key, vars) => plain(`import.summary.${key}`, vars);
+  if (s.members && (s.members.inserted || s.members.updated)) parts.push(S("members", { inserted: s.members.inserted, updated: s.members.updated }));
+  if (s.expected && s.expected.upserted) parts.push(S("expected", { count: s.expected.upserted }));
+  if (s.ledger && (s.ledger.inserted || s.ledger.updated || s.ledger.skipped || s.ledger.deleted)) parts.push(S(s.ledger.deleted ? "ledger_deleted" : "ledger", { inserted: s.ledger.inserted, updated: s.ledger.updated, skipped: s.ledger.skipped, deleted: s.ledger.deleted || 0 }));
+  if (s.sheet && (s.sheet.inserted || s.sheet.deleted)) parts.push(S("sheet", { inserted: s.sheet.inserted, deleted: s.sheet.deleted }));
+  if (s.recomputed && s.recomputed.length) parts.push(S("recomputed", { months: s.recomputed.join(", ") }));
   const e = (s.errors || []).length;
-  return (parts.join(" · ") || "nothing changed") + (e ? ` · ${e} problem${e === 1 ? "" : "s"}` : "");
+  return [parts.join(" · ") || S("nothing"), e ? S("problems", { count: e }) : ""].filter(Boolean).join(" · ");
 }
 
 function summaryCard(s) {
   const errs = s.errors || [];
-  const kinds = s.sheet && s.sheet.kinds ? Object.entries(s.sheet.kinds).map(([k, n]) => `${esc(k)} ${n}`).join(", ") : "";
-  return `<div class="card${errs.length ? " danger" : ""}"><h3>${errs.length ? "Applied, with problems" : "Applied"}</h3><p>${esc(summaryLine(s))}</p>${kinds ? `<p class="meta">Sheet rows by kind: ${kinds}</p>` : ""}
-${errs.length ? `<details open><summary>${errs.length} row${errs.length === 1 ? "" : "s"} not applied</summary><ul>${errs.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></details>` : ""}</div>`;
+  const kinds = s.sheet && s.sheet.kinds ? Object.entries(s.sheet.kinds).map(([k, n]) => `${k} ${n}`).join(", ") : "";
+  return `<div class="card${errs.length ? " danger" : ""}"><h3>${t(errs.length ? "import.applied_problems" : "import.applied")}</h3><p>${esc(summaryLine(s))}</p>${kinds ? `<p class="meta">${t("import.by_kind", { kinds })}</p>` : ""}
+${errs.length ? `<details open><summary>${t("import.not_applied", { count: errs.length })}</summary><ul>${errs.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></details>` : ""}</div>`;
 }
 
 async function importPage(env, user, url, result = null) {
   const staged = (await env.DB.prepare("SELECT id, created_at, processed_at, result, length(payload) AS bytes FROM staged_imports ORDER BY id DESC LIMIT 20").all()).results;
   const hist = (await env.DB.prepare("SELECT id, source, created_at, summary FROM imports ORDER BY id DESC LIMIT 30").all()).results;
-  const parse = (t) => { try { return JSON.parse(t); } catch { return null; } };
+  const parse = (x) => { try { return JSON.parse(x); } catch { return null; } };
   const pending = staged.filter((s) => !s.processed_at).length;
-  const body = `<h1>Import</h1>${result ? summaryCard(result) : ""}
-<p class="muted">Paste import JSON (members, expected, ledger, sheet snapshot, delete_refs). It's applied at once; rows with problems are skipped and listed.</p>
-<form method="post" action="/import"><label for="payload">Import JSON</label><textarea id="payload" name="payload" style="min-height:14rem;font-family:monospace;font-size:.85rem" required></textarea><button class="btn small primary" type="submit">Apply import</button></form>
-<h2>Staged by the monthly routine</h2><p class="muted">Processed every 15 minutes. ${pending ? `${pending} waiting.` : "Nothing waiting."}</p>
-<form method="post" action="/import/process"><button class="btn small dark" type="submit">Process staged now</button></form>
-<table class="t"><thead><tr><th>#</th><th>Staged</th><th>Processed</th><th>Result</th></tr></thead><tbody>${staged.map((s) => `<tr><td>${s.id}</td><td>${esc((s.created_at || "").slice(0, 16).replace("T", " "))}</td><td>${s.processed_at ? esc(s.processed_at.slice(0, 16).replace("T", " ")) : badge("waiting", "warn")}</td><td>${s.result ? esc(summaryLine(parse(s.result))) : ""}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">None yet.</td></tr>`}</tbody></table>
-<h2>History</h2><table class="t"><thead><tr><th>#</th><th>When</th><th>Source</th><th>Result</th></tr></thead><tbody>${hist.map((h) => `<tr><td>${h.id}</td><td>${esc((h.created_at || "").slice(0, 16).replace("T", " "))}</td><td>${esc(h.source || "")}</td><td>${esc(summaryLine(parse(h.summary)))}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">No imports yet.</td></tr>`}</tbody></table>`;
-  return wide("Import", body, user);
+  const when = (x) => esc((x || "").slice(0, 16).replace("T", " "));
+  const body = `<h1>${t("import.title")}</h1>${result ? summaryCard(result) : ""}
+<p class="muted">${t("import.help")}</p>
+<form method="post" action="/import"><label for="payload">${t("import.label")}</label><textarea id="payload" name="payload" style="min-height:14rem;font-family:monospace;font-size:.85rem" required></textarea><button class="btn small primary" type="submit">${t("import.apply")}</button></form>
+<h2>${t("import.staged")}</h2><p class="muted">${t("import.staged_help")} ${t("import.waiting_count", { count: pending })}</p>
+<form method="post" action="/import/process"><button class="btn small dark" type="submit">${t("import.process")}</button></form>
+${table(`<thead><tr><th>#</th><th>${t("import.col_staged")}</th><th>${t("import.col_processed")}</th><th>${t("import.col_result")}</th></tr></thead><tbody>${staged.map((s) => `<tr><td>${s.id}</td><td>${when(s.created_at)}</td><td>${s.processed_at ? when(s.processed_at) : badge(t("import.waiting"), "warn")}</td><td>${s.result ? esc(summaryLine(parse(s.result))) : ""}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">${t("import.staged_empty")}</td></tr>`}</tbody>`)}
+<h2>${t("import.history")}</h2>${table(`<thead><tr><th>#</th><th>${t("import.col_when")}</th><th>${t("import.col_source")}</th><th>${t("import.col_result")}</th></tr></thead><tbody>${hist.map((h) => `<tr><td>${h.id}</td><td>${when(h.created_at)}</td><td>${esc(h.source || "")}</td><td>${esc(summaryLine(parse(h.summary)))}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">${t("import.history_empty")}</td></tr>`}</tbody>`)}`;
+  return wide(plain("import.title"), body, user);
 }
 
 async function importPost(request, env, user) {
   const f = await form(request);
   const text = String(f.payload || "");
   let result;
-  if (new TextEncoder().encode(text).length > 1024 * 1024) result = { errors: ["payload: larger than 1 MB; not applied"] };
+  if (new TextEncoder().encode(text).length > 1024 * 1024) result = { errors: [plain("import.errors.too_big")] };
   else {
     let payload;
     try { payload = JSON.parse(text); } catch { payload = undefined; }
-    result = payload === undefined ? { errors: ["payload: not valid JSON; not applied"] } : await applyImport(env, payload, "paste");
+    result = payload === undefined ? { errors: [plain("import.errors.not_json")] } : await applyImport(env, payload, "paste");
   }
   return importPage(env, user, new URL(request.url), result);
 }
@@ -472,19 +483,20 @@ async function adminPage(env, user, url) {
   const admins = (await env.DB.prepare("SELECT email FROM admin_emails ORDER BY email").all()).results;
   const s = new Map((await env.DB.prepare("SELECT key, value FROM settings WHERE key IN ('sheet_synced_at','last_cron_at')").all()).results.map((r) => [r.key, r.value]));
   const counts = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM members) AS members, (SELECT COUNT(*) FROM ledger) AS ledger, (SELECT COUNT(*) FROM sheet_rows) AS sheet, (SELECT COUNT(*) FROM sessions WHERE expires_at > ?) AS sessions").bind(Date.now()).first();
-  const msg = { added: "Admin added.", removed: "Admin removed.", self: "You can't remove yourself.", bad: "That email doesn't look right." }[url.searchParams.get("m")] || "";
+  const msgKey = { added: "admin.added", removed: "admin.removed", self: "admin.self", bad: "admin.bad_email" }[url.searchParams.get("m")];
   let fails = [];
   try { fails = (await env.DB.prepare("SELECT at, to_addr, subject, code FROM mail_failures ORDER BY id DESC LIMIT 20").all()).results; } catch { fails = []; }
-  const failHtml = `<h2>Email that didn't go out</h2>${fails.length ? `<p class="muted">Cloudflare refused these, so the person never got the email. The newest 20 are shown.</p><table class="t"><tr><th>When</th><th>To</th><th>What</th><th>Reason</th></tr>${fails.map((f) => `<tr><td>${esc(f.at.slice(0, 16).replace("T", " "))} UTC</td><td>${esc(f.to_addr)}</td><td>${esc(f.subject)}</td><td><code>${esc(f.code)}</code></td></tr>`).join("")}</table>` : `<p class="muted">None. Every sign-in email so far was accepted.</p>`}`;
-  const body = `${msg ? `<div class="banner">${esc(msg)}</div>` : ""}<h1>Admin</h1>
-<h2>Admins</h2><p class="muted">Admins see everything. They sign in with an emailed link.</p>
-<table class="t">${admins.map((a) => `<tr><td>${esc(a.email)}</td><td>${a.email === user.email ? badge("you", "info") : `<form method="post" action="/admin/remove" onsubmit="return confirm('Remove this admin?')"><input type="hidden" name="email" value="${esc(a.email)}"><button class="btn small" type="submit">Remove</button></form>`}</td></tr>`).join("")}</table>
-<form method="post" action="/admin/add" class="inline"><label>Add an admin<br><input type="email" name="email" required></label><button class="btn small dark" type="submit">Add</button></form>
-<h2>Status</h2><table class="t"><tr><th>Sheet snapshot taken</th><td>${esc(s.get("sheet_synced_at") || "never")}</td></tr><tr><th>Last scheduled run</th><td>${esc(s.get("last_cron_at") || "never")}</td></tr>
-<tr><th>Members · ledger entries · sheet rows</th><td>${counts.members} · ${counts.ledger} · ${counts.sheet}</td></tr><tr><th>Signed-in sessions</th><td>${counts.sessions}</td></tr></table>
-${failHtml}
-<form method="post" action="/logout"><button class="btn small" type="submit">Sign out</button></form>`;
-  return wide("Admin", body, user);
+  const failHtml = `<h2>${t("admin.mail_heading")}</h2>${fails.length ? `<p class="muted">${t("admin.mail_help")}</p>${table(`<tr><th>${t("admin.col_when")}</th><th>${t("admin.col_to")}</th><th>${t("admin.col_what")}</th><th>${t("admin.col_reason")}</th></tr>${fails.map((f) => `<tr><td>${t("admin.utc", { time: f.at.slice(0, 16).replace("T", " ") })}</td><td>${esc(f.to_addr)}</td><td>${esc(f.subject)}</td><td><code>${esc(f.code)}</code></td></tr>`).join("")}`)}` : `<p class="muted">${t("admin.mail_none")}</p>`}`;
+  const confirmRemove = esc(JSON.stringify(plain("admin.remove_confirm")));
+  const row = (key, val) => `<tr><th>${t(key)}</th><td>${val}</td></tr>`;
+  const body = `${msgKey ? `<div class="banner">${t(msgKey)}</div>` : ""}<h1>${t("admin.title")}</h1>
+<h2>${t("admin.admins")}</h2><p class="muted">${t("admin.admins_help")}</p>
+${table(admins.map((a) => `<tr><td>${esc(a.email)}</td><td>${a.email === user.email ? badge(t("admin.you"), "info") : `<form method="post" action="/admin/remove" onsubmit="return confirm(${confirmRemove})"><input type="hidden" name="email" value="${esc(a.email)}"><button class="btn small" type="submit">${t("admin.remove")}</button></form>`}</td></tr>`).join(""))}
+<form method="post" action="/admin/add" class="inline"><label>${t("admin.add_label")}<br><input type="email" name="email" required></label><button class="btn small dark" type="submit">${t("admin.add")}</button></form>
+<h2>${t("admin.status")}</h2>${table(`${row("admin.sheet_taken", esc(s.get("sheet_synced_at") || plain("admin.never")))}${row("admin.last_run", esc(s.get("last_cron_at") || plain("admin.never")))}
+${row("admin.counts", t("admin.counts_value", { members: counts.members, ledger: counts.ledger, sheet: counts.sheet }))}${row("admin.sessions", String(counts.sessions))}`)}
+${failHtml}`;
+  return wide(plain("admin.title"), body, user);
 }
 
 async function adminAdd(request, env) {

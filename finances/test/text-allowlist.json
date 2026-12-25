@@ -1,0 +1,21 @@
+{
+  "about": "Strings in src/*.js that look like English but are never shown to people. Each entry needs a reason. Text people read belongs in src/text.json.",
+  "calls": [
+    { "name": "console.log", "reason": "log messages for Cloudflare's logs, never shown to people" },
+    { "name": "Error", "reason": "thrown errors; people see the generic error page from text.json" },
+    { "name": "RegExp", "reason": "regular expressions" },
+    { "name": "prepare", "reason": "SQL" }
+  ],
+  "blocks": [
+    { "file": "lib.js", "from": "export const CSS = `", "to": "`;", "reason": "the stylesheet (font names, colors)" },
+    { "file": "expenses.js", "from": "const KW = {", "to": "};", "reason": "receipt keywords matched against mail text to guess a category" }
+  ],
+  "patterns": [
+    { "pattern": "^User-agent: \\*\\nDisallow: /\\n$", "reason": "robots.txt for search engines" },
+    { "pattern": "^America/New_York$", "reason": "time zone name" },
+    { "pattern": "^jan feb mar apr may jun jul aug sep oct nov dec$", "reason": "month names for reading dates out of receipts" },
+    { "pattern": "; Path=\\u0000; Max-Age=(\\u0000|0); HttpOnly; Secure; SameSite=Lax$", "reason": "cookie attributes" },
+    { "pattern": "^ onsubmit=\"return confirm\\(\\u0000\\)\"$", "reason": "confirm handler; its question comes from text.json" },
+    { "pattern": "^[a-z-]+:[^;]+(;[a-z-]+:[^;]+)*;?$", "reason": "inline CSS declarations in the invoice email" }
+  ]
+}

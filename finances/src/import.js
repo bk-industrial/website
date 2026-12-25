@@ -3,6 +3,10 @@
 // whole import for one bad row, and records a summary in `imports`.
 import { toCents, validPeriod, addMonths, periodOf, nowIso } from "./lib.js";
 import { recomputeInvoices } from "./invoices.js";
+import { plain } from "./text.js";
+
+// Problems are reported as "section[row].field: what"; the "what" comes from text.json.
+const W = (key, vars) => plain(`import.errors.${key}`, vars);
 
 export const MAX_STAGED_BYTES = 1024 * 1024;
 
@@ -89,7 +93,7 @@ export function classifySheetRow(row, match) {
   }
   if (/deposit/i.test(desc + " " + cat)) {
     if (isGabe(from) && !isGabe(to)) return { kind: "deposit_refund", period: datePeriod, member_id: match(to) };
-    const fromDesc = desc.replace(/deposit|refund|security|[-–—:()#]/gi, " ").replace(/\s+/g, " ").trim();
+    const fromDesc = desc.replace(/deposit|refund|security|[-\u2013\u2014:()#]/gi, " ").replace(/\s+/g, " ").trim();
     return { kind: "deposit_in", period: datePeriod, member_id: match(fromDesc) ?? match(from) };
   }
   if (/verizon/i.test(desc) || /^vendor$/i.test(from.trim()) || /^vendor$/i.test(to.trim())) {
@@ -123,7 +127,7 @@ export async function applyImport(env, payload, source = "paste") {
   };
   const err = (section, i, field, what) => { if (summary.errors.length < 200) summary.errors.push(`${section}${i === null ? "" : `[${i}]`}${field ? `.${field}` : ""}: ${what}`); };
   if (!isObj(payload)) {
-    err("payload", null, null, "must be a JSON object");
+    err("payload", null, null, W("must_be_object"));
     return summary;
   }
   const src = `${String(source).slice(0, 60)}${payload.source ? ` · ${String(payload.source).slice(0, 60)}` : ""}`;
@@ -135,27 +139,27 @@ export async function applyImport(env, payload, source = "paste") {
 
   // ---- members (upsert by name)
   if (payload.members !== undefined) {
-    if (!Array.isArray(payload.members)) err("members", null, null, "must be a list");
+    if (!Array.isArray(payload.members)) err("members", null, null, W("must_be_list"));
     else for (const [i, r] of payload.members.entries()) {
       try {
-        if (!isObj(r)) { err("members", i, null, "must be an object"); continue; }
+        if (!isObj(r)) { err("members", i, null, W("row_object")); continue; }
         const name = str(r.name, 120);
-        if (!name) { err("members", i, "name", "required"); continue; }
+        if (!name) { err("members", i, "name", W("required")); continue; }
         const set = {};
         let bad = false;
         const check = (field, ok, what) => { if (!ok) { err("members", i, field, what); bad = true; } return ok; };
         if (r.short !== undefined) set.short = str(r.short, 80);
-        if (r.email !== undefined) { const e = str(r.email, 200); if (check("email", !e || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e), "not an email")) set.email = e ? e.toLowerCase() : null; }
+        if (r.email !== undefined) { const e = str(r.email, 200); if (check("email", !e || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e), W("not_email"))) set.email = e ? e.toLowerCase() : null; }
         if (r.emails_extra !== undefined) { const l = list(r.emails_extra); set.emails_extra = l ? l.toLowerCase() : null; }
         if (r.aliases !== undefined) set.aliases = list(r.aliases);
-        if (r.type !== undefined && check("type", MEMBER_TYPES.includes(r.type), "unknown type")) set.type = r.type;
-        if (r.pays_by !== undefined && check("pays_by", PAYS_BY.includes(r.pays_by), "unknown value")) set.pays_by = r.pays_by;
-        if (r.status !== undefined && check("status", STATUSES.includes(r.status), "unknown status")) set.status = r.status;
-        if (r.dues !== undefined) { const c = toCents(r.dues); if (check("dues", c !== null && c >= 0, "not an amount")) set.dues_cents = c; }
-        if (r.deposit !== undefined) { const c = r.deposit === null || r.deposit === "" ? null : toCents(r.deposit); if (check("deposit", r.deposit === null || r.deposit === "" || (c !== null && c >= 0), "not an amount")) set.deposit_cents = c; }
-        if (r.split_weight !== undefined) { const w = r.split_weight === null || r.split_weight === "" ? null : Number(r.split_weight); if (check("split_weight", w === null || (Number.isFinite(w) && w >= 0), "not a number")) set.split_weight = w; }
+        if (r.type !== undefined && check("type", MEMBER_TYPES.includes(r.type), W("unknown_type"))) set.type = r.type;
+        if (r.pays_by !== undefined && check("pays_by", PAYS_BY.includes(r.pays_by), W("unknown_value"))) set.pays_by = r.pays_by;
+        if (r.status !== undefined && check("status", STATUSES.includes(r.status), W("unknown_status"))) set.status = r.status;
+        if (r.dues !== undefined) { const c = toCents(r.dues); if (check("dues", c !== null && c >= 0, W("not_amount"))) set.dues_cents = c; }
+        if (r.deposit !== undefined) { const c = r.deposit === null || r.deposit === "" ? null : toCents(r.deposit); if (check("deposit", r.deposit === null || r.deposit === "" || (c !== null && c >= 0), W("not_amount"))) set.deposit_cents = c; }
+        if (r.split_weight !== undefined) { const w = r.split_weight === null || r.split_weight === "" ? null : Number(r.split_weight); if (check("split_weight", w === null || (Number.isFinite(w) && w >= 0), W("not_number"))) set.split_weight = w; }
         if (r.notes !== undefined) set.notes = str(r.notes, 2000);
-        if (r.sort !== undefined) { const n = Number(r.sort); if (check("sort", Number.isInteger(n), "not a whole number")) set.sort = n; }
+        if (r.sort !== undefined) { const n = Number(r.sort); if (check("sort", Number.isInteger(n), W("not_whole"))) set.sort = n; }
         if (bad) continue;
         const existing = await env.DB.prepare("SELECT id FROM members WHERE lower(name) = lower(?)").bind(name).first();
         const cols = Object.keys(set);
@@ -167,7 +171,7 @@ export async function applyImport(env, payload, source = "paste") {
           summary.members.inserted++;
         }
       } catch (e) {
-        err("members", i, null, `could not save (${e && e.name ? e.name : "error"})`);
+        err("members", i, null, W("could_not_save", { name: e && e.name ? e.name : "error" }));
       }
     }
   }
@@ -176,14 +180,14 @@ export async function applyImport(env, payload, source = "paste") {
 
   // ---- expected
   if (payload.expected !== undefined) {
-    if (!Array.isArray(payload.expected)) err("expected", null, null, "must be a list");
+    if (!Array.isArray(payload.expected)) err("expected", null, null, W("must_be_list"));
     else for (const [i, r] of payload.expected.entries()) {
-      if (!isObj(r)) { err("expected", i, null, "must be an object"); continue; }
+      if (!isObj(r)) { err("expected", i, null, W("row_object")); continue; }
       const mid = match(r.member);
-      if (!mid) { err("expected", i, "member", "no member matches"); continue; }
-      if (!validPeriod(r.period)) { err("expected", i, "period", "must be YYYY-MM"); continue; }
+      if (!mid) { err("expected", i, "member", W("no_member")); continue; }
+      if (!validPeriod(r.period)) { err("expected", i, "period", W("period")); continue; }
       const c = toCents(r.amount);
-      if (c === null || c < 0) { err("expected", i, "amount", "not an amount"); continue; }
+      if (c === null || c < 0) { err("expected", i, "amount", W("not_amount")); continue; }
       await env.DB.prepare("INSERT INTO expected (member_id, period, cents, note) VALUES (?,?,?,?) ON CONFLICT(member_id, period) DO UPDATE SET cents = excluded.cents, note = excluded.note")
         .bind(mid, r.period, c, str(r.note, 300)).run();
       summary.expected.upserted++;
@@ -198,16 +202,16 @@ export async function applyImport(env, payload, source = "paste") {
     if (Array.isArray(payload.ledger) && payload.ledger.length) {
       for (const x of (await env.DB.prepare("SELECT * FROM ledger WHERE source_ref IS NOT NULL").all()).results) byRef.set(x.source_ref, x);
     }
-    if (!Array.isArray(payload.ledger)) err("ledger", null, null, "must be a list");
+    if (!Array.isArray(payload.ledger)) err("ledger", null, null, W("must_be_list"));
     else for (const [i, r] of payload.ledger.entries()) {
       try {
-        if (!isObj(r)) { err("ledger", i, null, "must be an object"); continue; }
+        if (!isObj(r)) { err("ledger", i, null, W("row_object")); continue; }
         const row = validateLedgerRow(r, match, (field, what) => err("ledger", i, field, what));
         if (!row) continue;
         const ref = row.source_ref;
         const existing = ref ? byRef.get(ref) || null : null;
         if (existing) {
-          if (existing.expense_id) { err("ledger", i, "ref", "belongs to an approved expense; change it on the Expenses page"); summary.ledger.skipped++; continue; }
+          if (existing.expense_id) { err("ledger", i, "ref", W("ref_expense")); summary.ledger.skipped++; continue; }
           const same = LEDGER_COLS.every((c) => (existing[c] ?? null) === (row[c] ?? null));
           if (same) { summary.ledger.skipped++; continue; }
           await env.DB.prepare(`UPDATE ledger SET ${LEDGER_COLS.map((c) => `${c} = ?`).join(", ")}, import_id = ?, updated_at = ? WHERE id = ?`)
@@ -223,20 +227,20 @@ export async function applyImport(env, payload, source = "paste") {
         }
         if (row.kind === "landlord_invoice") billTouched.add(row.period);
       } catch (e) {
-        err("ledger", i, null, `could not save (${e && e.name ? e.name : "error"})`);
+        err("ledger", i, null, W("could_not_save", { name: e && e.name ? e.name : "error" }));
       }
     }
   }
 
   // ---- delete_refs
   if (payload.delete_refs !== undefined) {
-    if (!Array.isArray(payload.delete_refs)) err("delete_refs", null, null, "must be a list");
+    if (!Array.isArray(payload.delete_refs)) err("delete_refs", null, null, W("must_be_list"));
     else for (const [i, ref] of payload.delete_refs.entries()) {
       const r = str(ref, 300);
-      if (!r) { err("delete_refs", i, null, "empty ref"); continue; }
+      if (!r) { err("delete_refs", i, null, W("empty_ref")); continue; }
       const row = await env.DB.prepare("SELECT id, kind, period, expense_id FROM ledger WHERE source_ref = ?").bind(r).first();
-      if (!row) { err("delete_refs", i, null, "no entry with that ref"); continue; }
-      if (row.expense_id) { err("delete_refs", i, null, "belongs to an approved expense; reject it on the Expenses page"); continue; }
+      if (!row) { err("delete_refs", i, null, W("no_ref")); continue; }
+      if (row.expense_id) { err("delete_refs", i, null, W("delete_expense")); continue; }
       await env.DB.prepare("DELETE FROM ledger WHERE id = ?").bind(row.id).run();
       summary.ledger.deleted++;
       if (row.kind === "landlord_invoice") billTouched.add(row.period);
@@ -247,20 +251,20 @@ export async function applyImport(env, payload, source = "paste") {
   if (payload.sheet !== undefined) {
     const s = payload.sheet;
     const from = isObj(s) ? normDate(s.replace_from) : null;
-    if (!isObj(s)) err("sheet", null, null, "must be an object");
-    else if (!from) err("sheet", null, "replace_from", "must be a date (YYYY-MM-DD)");
-    else if (!Array.isArray(s.rows)) err("sheet", null, "rows", "must be a list");
+    if (!isObj(s)) err("sheet", null, null, W("row_object"));
+    else if (!from) err("sheet", null, "replace_from", W("replace_from"));
+    else if (!Array.isArray(s.rows)) err("sheet", null, "rows", W("must_be_list"));
     else {
       const stmts = [];
       const inserts = [];
       const values = [];
       for (const [i, r] of s.rows.entries()) {
-        if (!isObj(r)) { err("sheet.rows", i, null, "must be an object"); continue; }
+        if (!isObj(r)) { err("sheet.rows", i, null, W("row_object")); continue; }
         const date = normDate(r.date);
-        if (!date) { err("sheet.rows", i, "date", "unreadable date"); continue; }
-        if (date < from) { err("sheet.rows", i, "date", "before replace_from; skipped"); continue; }
+        if (!date) { err("sheet.rows", i, "date", W("bad_date")); continue; }
+        if (date < from) { err("sheet.rows", i, "date", W("before_from")); continue; }
         const cents = signedCents(r.amount);
-        if (cents === null) { err("sheet.rows", i, "amount", "not an amount"); continue; }
+        if (cents === null) { err("sheet.rows", i, "amount", W("not_amount")); continue; }
         const c = classifySheetRow(r, match);
         summary.sheet.kinds[c.kind] = (summary.sheet.kinds[c.kind] || 0) + 1;
         values.push([importId, date, str(r.description, 300), str(r.from, 120), str(r.to, 120), str(r.method, 120), cents, str(r.category, 120), str(r.notes, 1000), c.period, c.kind, c.member_id]);
@@ -315,26 +319,26 @@ export function validateLedgerRow(r, match, err) {
   let ok = true;
   const fail = (f, w) => { err(f, w); ok = false; };
   const txn_date = normDate(r.date);
-  if (!txn_date) fail("date", "must be YYYY-MM-DD or M/D/YY");
+  if (!txn_date) fail("date", W("date"));
   const period = r.period === undefined || r.period === null || r.period === "" ? (txn_date ? periodOf(txn_date) : null) : r.period;
-  if (!validPeriod(period)) fail("period", "must be YYYY-MM");
-  if (!KINDS.includes(r.kind)) fail("kind", "unknown kind");
+  if (!validPeriod(period)) fail("period", W("period"));
+  if (!KINDS.includes(r.kind)) fail("kind", W("unknown_kind"));
   let member_id = null;
   if (r.member !== undefined && r.member !== null && String(r.member).trim() !== "") {
     member_id = match(r.member);
-    if (!member_id) fail("member", "no member matches");
+    if (!member_id) fail("member", W("no_member"));
   }
   const cents = toCents(r.amount);
-  if (cents === null) fail("amount", "not an amount");
-  else if (cents < 0) fail("amount", "must be positive (the kind gives the direction)");
+  if (cents === null) fail("amount", W("not_amount"));
+  else if (cents < 0) fail("amount", W("positive"));
   const account = r.account === undefined || r.account === null || r.account === "" ? "other" : r.account;
-  if (!ACCOUNTS.includes(account)) fail("account", "unknown account");
+  if (!ACCOUNTS.includes(account)) fail("account", W("unknown_account"));
   const source = r.source === undefined || r.source === null || r.source === "" ? "manual" : r.source;
-  if (!SOURCES.includes(source)) fail("source", "unknown source");
+  if (!SOURCES.includes(source)) fail("source", W("unknown_source"));
   const confidence = r.confidence === undefined || r.confidence === null || r.confidence === "" ? "confirmed" : r.confidence;
-  if (!CONFIDENCE.includes(confidence)) fail("confidence", "unknown value");
+  if (!CONFIDENCE.includes(confidence)) fail("confidence", W("unknown_value"));
   const line = str(r.line, 20);
-  if (line && !LINES.includes(line)) fail("line", "must be rent, electricity or other");
+  if (line && !LINES.includes(line)) fail("line", W("line"));
   const p = r.personal;
   const personal = p === true || p === 1 || p === "1" || p === "true" || p === "on" || p === "yes" ? 1 : 0;
   if (!ok) return null;
@@ -351,14 +355,14 @@ export async function processStaged(env, limit = 5) {
   for (const r of rows) {
     let result;
     try {
-      if (new TextEncoder().encode(r.payload).length > MAX_STAGED_BYTES) result = { errors: ["payload: larger than 1 MB; not applied"] };
+      if (new TextEncoder().encode(r.payload).length > MAX_STAGED_BYTES) result = { errors: [W("too_big")] };
       else {
         let payload;
         try { payload = JSON.parse(r.payload); } catch { payload = undefined; }
-        result = payload === undefined ? { errors: ["payload: not valid JSON; not applied"] } : await applyImport(env, payload, `staged #${r.id}`);
+        result = payload === undefined ? { errors: [W("not_json")] } : await applyImport(env, payload, `staged #${r.id}`);
       }
     } catch (e) {
-      result = { errors: [`payload: failed (${e && e.name ? e.name : "error"})`] };
+      result = { errors: [W("failed", { name: e && e.name ? e.name : "error" })] };
     }
     await env.DB.prepare("UPDATE staged_imports SET processed_at = ?, result = ? WHERE id = ?").bind(nowIso(), JSON.stringify(result), r.id).run();
     done++;

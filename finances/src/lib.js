@@ -1,5 +1,6 @@
 // Shared helpers for BKIA Finances. Both src/index.js and the expenses/invoices modules use these.
 // Privacy: never console.log member names, emails, amounts or payloads. Log only counts and error classes.
+import { t, plain, attr } from "./text.js";
 
 // The dashboard lives under the shop's address (Gabe, Dec 25 2026: "Maybe we put it under the shop domain").
 // A Workers route sends shop.bkindustrial.art/finances* here; the old finances.bkindustrial.art forwards.
@@ -115,7 +116,7 @@ export async function memberByEmail(env, email) {
 // the person who asked for the mail is never told (a stranger mustn't learn who is a member).
 export async function sendMail(env, to, subject, body) {
   try {
-    await env.MAILER.send({ from: { email: FROM, name: "BKIA Finances" }, to, subject, text: body });
+    await env.MAILER.send({ from: { email: FROM, name: plain("app.name") }, to, subject, text: body });
     return true;
   } catch (e) {
     const code = String((e && (e.code || e.name)) || "error").slice(0, 60);
@@ -139,7 +140,7 @@ header.top .wrap{display:flex;align-items:center;justify-content:space-between;g
 .mark{background:var(--signal);color:var(--paper);font-weight:700;font-size:.75rem;letter-spacing:.08em;padding:.45rem .5rem}
 .brand b{display:block;font-size:1.05rem;line-height:1.1}
 .brand small{display:block;color:var(--muted);font-size:.78rem}
-nav a{color:var(--ink);font-weight:700;font-size:.9rem;margin-left:1rem}
+nav a{color:var(--ink);font-weight:700;font-size:.9rem}
 h1{font-size:2rem;line-height:1.1;margin:.2rem 0 .4rem}
 h2{font-size:1.2rem;margin:2rem 0 .6rem;text-transform:uppercase;letter-spacing:.04em}
 a{color:var(--ink);text-decoration-color:var(--signal);text-underline-offset:3px}
@@ -180,7 +181,7 @@ footer.bottom{border-top:2px solid var(--ink);margin-top:3rem;padding:1rem 0 2re
 table.admin{width:100%;border-collapse:collapse;font-size:.9rem}
 table.admin td,table.admin th{border-bottom:1px solid var(--ink);padding:.4rem;text-align:left;vertical-align:top}
 details{margin:.6rem 0}
-summary{cursor:pointer;font-weight:700}
+summary{cursor:pointer;font-weight:700;padding:.6rem 0}
 .tabs a{margin-right:1rem;font-weight:700}
 .tabs a.on{text-decoration:underline;text-decoration-thickness:3px}
 .labels{display:grid;grid-template-columns:1fr 1fr;gap:.25in}
@@ -198,27 +199,39 @@ table.t td,table.t th{border-bottom:1px solid #ccc;padding:.35rem .4rem;text-ali
 table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .badge{display:inline-block;padding:.05rem .4rem;border:1px solid var(--ink);font-size:.75rem;white-space:nowrap}
 .ok{background:#d9f2d9}.warn{background:#fff1c2}.bad{background:#ffd6d6}.info{background:#e3ecff}.mute{background:#eee}
-nav.sub{display:flex;flex-wrap:wrap;gap:.3rem .8rem;margin:.5rem 0 1rem}
+nav.sub{display:flex;flex-wrap:wrap;gap:0 .9rem;margin:.5rem 0 1rem}
+nav.sub a,.monthnav a,p.back a{display:inline-flex;align-items:center;min-height:44px}
+.monthnav{display:flex;flex-wrap:wrap;align-items:center;gap:0 1rem}
 pre.inv{white-space:pre-wrap;border:1px solid #ccc;padding:.7rem;background:#fff;font-size:.85rem}
 body.wide .wrap{width:min(100% - 2rem,72rem)}
-.scroll{overflow-x:auto}
+.scroll{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
+main{overflow-wrap:break-word}.tile b{overflow-wrap:anywhere}
+input[type=checkbox]{width:24px;height:24px;vertical-align:middle;accent-color:var(--signal)}
+.decide{margin-top:.8rem}
 a.tile{display:block;color:inherit;text-decoration:none}a.tile:hover{outline:2px solid var(--signal)}
-input[type=date],input[type=month],input[type=search]{font:inherit;padding:.55rem;border:2px solid var(--ink);background:#fffdf8;color:var(--ink);border-radius:0}
+input[type=date],input[type=month],input[type=search]{width:100%;min-height:44px;font:inherit;padding:.55rem;border:2px solid var(--ink);background:#fffdf8;color:var(--ink);border-radius:0}
 form.inline{display:flex;flex-wrap:wrap;gap:.5rem;align-items:flex-end;margin:.5rem 0}form.inline label{margin:0;font-size:.85rem}form.inline select,form.inline input{width:auto}
+@media (max-width:600px){h1{font-size:1.6rem}.row2{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}table.t a{display:inline-flex;align-items:center;min-height:44px}.decide .btn.small{width:100%;margin:.4rem 0}form.inline label{flex:1 1 100%}form.inline select,form.inline input{width:100%}}
 `;
 
+// Wraps a table so a wide one scrolls inside its own box on a phone, never the whole page.
+export function table(inner, cls = "t") {
+  return `<div class="scroll"><table class="${cls}">${inner}</table></div>`;
+}
+
 export function layout(title, body, user, opts = {}) {
-  const adminNav = `<a href="/">Overview</a><a href="/dues">Dues</a><a href="/landlord">Landlord</a><a href="/deposits">Deposits</a><a href="/fund">Fund</a><a href="/expenses">Expenses</a><a href="/invoices">Member invoice</a><a href="/compare">vs Sheet</a><a href="/ledger">Ledger</a><a href="/members">Members</a><a href="/import">Import</a><a href="/admin">Admin</a>`;
-  const memberNav = `<a href="/me">My balance</a><a href="/me/expenses">My expenses</a>`;
-  const nav = !user ? "" : user.role === "admin" ? adminNav : memberNav;
+  const link = (href, key) => `<a href="${href}">${t(key)}</a>`;
+  const adminNav = [["/", "nav.overview"], ["/dues", "nav.dues"], ["/landlord", "nav.landlord"], ["/deposits", "nav.deposits"], ["/fund", "nav.fund"], ["/expenses", "nav.expenses"], ["/invoices", "nav.invoices"], ["/compare", "nav.compare"], ["/ledger", "nav.ledger"], ["/members", "nav.members"], ["/import", "nav.import"], ["/admin", "nav.admin"]];
+  const memberNav = [["/me", "nav.my_balance"], ["/me/expenses", "nav.my_expenses"]];
+  const nav = !user ? "" : (user.role === "admin" ? adminNav : memberNav).map(([h, k]) => link(h, k)).join("");
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} · BKIA Finances</title><meta name="robots" content="noindex,nofollow">
+<title>${t("app.page_title", { title })}</title><meta name="robots" content="noindex,nofollow">
 <link rel="icon" href="https://bkindustrial.art/images/favicon.png">
 <style>${CSS}</style></head><body${opts.wide ? ' class="wide"' : ""}>
-<header class="top"><div class="wrap"><a class="brand" href="/"><span class="mark">BIA</span><span><b>BKIA Finances</b><small>Private · Brooklyn Industrial Arts</small></span></a>
-${user ? `<form method="post" action="/logout" style="display:inline"><button class="btn small" type="submit">Sign out</button></form>` : ""}</div></header>
-<main class="wrap">${user ? `<nav class="sub">${nav}</nav>` : ""}${body}</main>
-<footer class="bottom"><div class="wrap">${user ? `Signed in as ${esc(user.email)}` : "Private. Sign in to continue."}</div></footer>
+<header class="top"><div class="wrap"><a class="brand" href="/"><span class="mark">${t("app.mark")}</span><span><b>${t("app.name")}</b><small>${t("app.org")}</small></span></a>
+${user ? `<form method="post" action="/logout" style="display:inline"><button class="btn small" type="submit">${t("app.sign_out")}</button></form>` : ""}</div></header>
+<main class="wrap">${user ? `<nav class="sub" aria-label="${attr("nav.label")}">${nav}</nav>` : ""}${body}</main>
+${user ? `<footer class="bottom"><div class="wrap">${t("app.signed_in_as", { email: user.email })}</div></footer>` : ""}
 </body></html>`;
   return new Response(html, {
     status: opts.status || 200,

@@ -1,8 +1,12 @@
-// BKIA Finances — the monthly member invoice, in the format the board has been mailing. Rules live in settings 'invoice_rules' (JSON)
+// BKIA Finances: the monthly member invoice, in the format the board has been mailing. Rules live in settings 'invoice_rules' (JSON)
 // so Gabe can adjust them on /invoices/rules without a deploy. The worker never sends the invoice: a monthly
 // routine reads member_invoices and puts the text in a Gmail draft for Gabe's Send.
 // Privacy: never log names, emails, amounts or bodies.
-import { esc, money, nowIso, addMonths, periodLabel, validPeriod, redirect, sameOrigin, form, layout } from "./lib.js";
+import { esc, money, nowIso, addMonths, periodLabel, validPeriod, redirect, sameOrigin, form, layout, table } from "./lib.js";
+import { t, plain, attr, tGroup, raw } from "./text.js";
+
+// The email's fixed sentences are in text.json under invoice_email; the board's own settings stay on /invoices/rules.
+const E = (key, vars) => plain(`invoice_email.${key}`, vars);
 import { memberBalance } from "./expenses.js";
 
 // Defaults hold no member data. Real values (pay-to line, list address, offsets) are set on /invoices/rules.
@@ -15,17 +19,17 @@ export const DEFAULT_RULES = Object.freeze({
   default_weight_sqft: 100,    // split mode: personal space when a member has no split_weight
   flex_types: ["flex", "flex_laser"],
   flex_rate_cents: 30000,
-  carry_balance: "both",       // 'both' | 'credit_only' | 'none' — fold earlier months' balance into this invoice
+  carry_balance: "both",       // 'both' | 'credit_only' | 'none': fold earlier months' balance into this invoice
   carry_skip_pays_by: ["direct_ach"],
   offsets: [],                 // [{member_id, cents, label}] recurring things a member pays for the shop (counts as paid)
-  subject: "BKIA Invoice {month}",
+  subject: E("default_subject", { month: "{month}" }),
   to: "",
   pay_to: "",
   ledger_link: "",            // link text for the shared sheet, e.g. "Shop Cost"
   ledger_url: "",             // https address of the shared sheet (HTML email only)
-  greeting: "Hi All,",
+  greeting: E("default_greeting"),
   due_day: 1,
-  signature: "Thanks,\nThe BKIA Board",
+  signature: E("default_signature"),
   extra_notes: [],
 });
 const strArr = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
@@ -51,10 +55,10 @@ const RULE_TYPES = {
 
 // -> { rules } or { error }
 export function validateRules(obj) {
-  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return { error: "Rules must be a JSON object." };
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return { error: plain("invoices.errors.not_object") };
   for (const [k, v] of Object.entries(obj)) {
-    if (!RULE_TYPES[k]) return { error: `Unknown setting "${k}".` };
-    if (!RULE_TYPES[k](v)) return { error: `"${k}" has the wrong type or value.` };
+    if (!RULE_TYPES[k]) return { error: plain("invoices.errors.unknown_setting", { key: k }) };
+    if (!RULE_TYPES[k](v)) return { error: plain("invoices.errors.wrong_type", { key: k }) };
   }
   return { rules: { ...DEFAULT_RULES, ...obj } };
 }
@@ -66,7 +70,7 @@ export async function getRules(env) {
 
 const sumBy = (rows, f) => rows.reduce((a, r) => a + (f ? Number(f(r) || 0) : Number(r.cents || 0)), 0);
 const ordinal = (n) => n + (n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th");
-const listJoin = (a) => (a.length <= 1 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]);
+const listJoin = (a) => (a.length <= 1 ? a.join("") : `${a.slice(0, -1).join(", ")} ${E("list_and")} ${a[a.length - 1]}`);
 const halfCount = (x) => { const r = Math.round(x * 2) / 2; return Number.isInteger(r) ? String(r) : r.toFixed(1); };
 
 // Compute (doesn't store) the invoice for a period -> { period, subject, body, to, lines }.
@@ -111,7 +115,7 @@ export async function computeInvoice(env, period) {
     const offRows = mine.filter((l) => l.kind === "dues_offset");
     const rule = rules.offsets.find((o) => o.member_id === m.id);
     const offsets = offRows.length ? sumBy(offRows) : rule ? rule.cents : 0;
-    const offsetLabel = rule?.label || "paid for the shop";
+    const offsetLabel = rule?.label || E("default_offset_label");
     const paid = sumBy(mine.filter((l) => l.kind === "dues"));
     let carry = 0;
     if (rules.carry_balance !== "none" && !rules.carry_skip_pays_by.includes(m.pays_by)) {
@@ -119,13 +123,14 @@ export async function computeInvoice(env, period) {
       carry = rules.carry_balance === "credit_only" ? Math.min(0, b.balance) : b.balance;
     }
     const due = charge - credits - offsets - paid + carry;
-    const parts = [source === "paused" ? "paused" : `${money(charge)} ${source === "split" ? "share of rent" : "monthly"}`];
-    if (credits > 0) parts.push(`- ${money(credits)} shop expenses`);
-    if (credits < 0) parts.push(`+ ${money(-credits)} reimbursed`);
-    if (offsets) parts.push(`- ${money(offsets)} ${offsetLabel}`);
-    if (paid) parts.push(`- ${money(paid)} already paid`);
-    if (carry > 0) parts.push(`+ ${money(carry)} from earlier months`);
-    if (carry < 0) parts.push(`- ${money(-carry)} credit from earlier months`);
+    const X = (key, vars) => E(`explain.${key}`, vars);
+    const parts = [source === "paused" ? X("paused") : X(source === "split" ? "share" : "monthly", { amount: money(charge) })];
+    if (credits > 0) parts.push(X("shop_expenses", { amount: money(credits) }));
+    if (credits < 0) parts.push(X("reimbursed", { amount: money(-credits) }));
+    if (offsets) parts.push(X("offset", { amount: money(offsets), label: offsetLabel }));
+    if (paid) parts.push(X("already_paid", { amount: money(paid) }));
+    if (carry > 0) parts.push(X("carry_owed", { amount: money(carry) }));
+    if (carry < 0) parts.push(X("carry_credit", { amount: money(-carry) }));
     out.push({
       member_id: m.id, name: m.short || m.name, type: m.type, status: m.status, pays_by: m.pays_by, source,
       charge_cents: charge, credits_cents: credits, credit_items: creditItems, offsets_cents: offsets, offset_label: offsets ? offsetLabel : "",
@@ -153,53 +158,53 @@ export async function computeInvoice(env, period) {
 
 // The bullet notes, shared by the text and HTML versions.
 function buildNotes(rules, d, adminNote) {
+  const N = (key, vars) => E(`notes.${key}`, vars);
   const notes = [];
   if (d.electricity_cents > 0) {
-    let n = `Electricity was ${money(d.electricity_cents)} this month`;
-    if (d.prev_electricity_cents > 0) {
-      const pct = Math.round(((d.electricity_cents - d.prev_electricity_cents) / d.prev_electricity_cents) * 100);
-      if (pct !== 0) n += `, ${Math.abs(pct)}% ${pct > 0 ? "more" : "less"} than last month`;
-    }
-    notes.push(`${n}. It's paid from the BKIA Fund.`);
+    let pct = 0;
+    if (d.prev_electricity_cents > 0) pct = Math.round(((d.electricity_cents - d.prev_electricity_cents) / d.prev_electricity_cents) * 100);
+    const amount = money(d.electricity_cents);
+    notes.push(pct > 0 ? N("electricity_more", { amount, pct }) : pct < 0 ? N("electricity_less", { amount, pct: -pct }) : N("electricity", { amount }));
   }
   // Other landlord lines (heat in winter, etc.) are BKIA costs paid from the Fund, like electricity.
   const others = new Map();
   for (const l of d.landlord_lines || []) {
     if (l.line === "rent" || l.line === "electricity") continue;
-    const label = /heat/i.test(l.note || "") ? "Heat" : (String(l.note || "").trim() || "Other landlord charges");
+    const label = /heat/i.test(l.note || "") ? N("heat") : (String(l.note || "").trim() || N("other_charges"));
     others.set(label, (others.get(label) || 0) + l.cents);
   }
-  for (const [label, cents] of others) if (cents > 0) notes.push(`${label} was ${money(cents)} this month. It's paid from the BKIA Fund.`);
+  for (const [label, cents] of others) if (cents > 0) notes.push(N("other_line", { label, amount: money(cents) }));
   if (d.rent_cents > 0) {
-    if (d.mode === "baseline") notes.push(d.fund_covers_cents > 0 ? `Rent for both suites is ${money(d.rent_cents)}; members pay ${money(d.charges_total_cents)} and the BKIA Fund covers the other ${money(d.fund_covers_cents)}.` : `Rent for both suites is ${money(d.rent_cents)}.`);
-    else notes.push(`Rent for both suites is ${money(d.split_total_cents)}, split by space among ${d.members.filter((m) => m.source === "split").length} members.`);
-  } else notes.push("The landlord's rent invoices for this month aren't in yet.");
+    if (d.mode === "baseline") notes.push(d.fund_covers_cents > 0 ? N("rent_fund", { rent: money(d.rent_cents), members: money(d.charges_total_cents), fund: money(d.fund_covers_cents) }) : N("rent", { rent: money(d.rent_cents) }));
+    else notes.push(N("rent_split", { rent: money(d.split_total_cents), count: d.members.filter((m) => m.source === "split").length }));
+  } else notes.push(N("rent_missing"));
   const withCredits = d.members.filter((m) => m.credits_cents > 0).map((m) => m.name);
-  notes.push(withCredits.length ? `I received receipts from ${listJoin(withCredits)} this month; they're credited below.` : "No receipts were submitted this month.");
-  if (d.flex.intake_cents > 0) notes.push(`We have ${halfCount(d.flex.count)} flex members that pay ${money(d.flex.intake_cents)} each month.`);
+  notes.push(withCredits.length ? N("receipts", { names: listJoin(withCredits) }) : N("no_receipts"));
+  if (d.flex.intake_cents > 0) notes.push(N("flex", { count: halfCount(d.flex.count), amount: money(d.flex.intake_cents) }));
   for (const n of [...rules.extra_notes, ...String(adminNote || "").split(/\r?\n/)]) if (n.trim()) notes.push(n.trim());
   return notes;
 }
 
 export function buildBody(rules, d, adminNote = "") {
+  const B = (key, vars) => E(`text.${key}`, vars);
   const month = periodLabel(d.period);
-  const monthName = month.split(" ")[0];
+  const due = { month: month.split(" ")[0], day: ordinal(rules.due_day) };
   const L = [rules.greeting, ""];
-  L.push(`See below for this month's shop invoice.${rules.ledger_link ? ` You can always look at the ledger directly: ${rules.ledger_link}.` : ""}`);
-  L.push(`Please send your payment${rules.pay_to ? ` to ${rules.pay_to}` : " by Zelle"}. Your amount is next to your name. Please pay by ${monthName} ${ordinal(rules.due_day)}.`, "");
+  L.push(rules.ledger_link ? B("intro_ledger", { link: rules.ledger_link }) : B("intro"));
+  L.push(rules.pay_to ? B("pay_to", { pay_to: rules.pay_to, ...due }) : B("pay", due), "");
   const notes = buildNotes(rules, d, adminNote);
-  L.push("Notes for this month:", "");
+  L.push(B("notes_heading"), "");
   for (const n of notes) L.push(`  - ${n}`);
-  L.push("", `What each member owes for ${month}:`, "");
+  L.push("", B("owes_heading", { month }), "");
   const w = Math.max(8, ...d.members.map((m) => m.name.length)) + 2;
   for (const m of d.members) {
     let extra = "";
-    if (m.source === "paused" && m.due_cents === 0) extra = "  (paused)";
-    else if (m.explain !== `${money(m.charge_cents)} monthly`) extra = `  (${m.explain})`;
-    if (m.due_cents < 0) extra += `, credit of ${money(-m.due_cents)} carries to next month`;
+    if (m.source === "paused" && m.due_cents === 0) extra = `  (${E("explain.paused")})`;
+    else if (m.explain !== E("explain.monthly", { amount: money(m.charge_cents) })) extra = `  (${m.explain})`;
+    if (m.due_cents < 0) extra += `, ${B("credit_carry", { amount: money(-m.due_cents) })}`;
     L.push(`  ${(m.name + " ").padEnd(w, ".")} ${money(Math.max(0, m.due_cents))}${extra}`);
   }
-  L.push("", "If you have any questions, please feel free to reach out to me directly via text or email!", "", rules.signature);
+  L.push("", E("closing"), "", rules.signature);
   return L.join("\n");
 }
 
@@ -208,33 +213,35 @@ export function buildBody(rules, d, adminNote = "") {
 // Inline styles only, so Gmail keeps them. Amounts are shown the sheet's way: what a member owes is negative.
 export function buildHtml(rules, d, adminNote = "") {
   const month = periodLabel(d.period);
-  const monthName = month.split(" ")[0];
+  const due = { month: month.split(" ")[0], day: ordinal(rules.due_day) };
+  const H_ = (key, vars) => t(`invoice_email.html.${key}`, vars);
+  const rowLabel = (key) => esc(E(`html.rows.${key}`));
   const signed = (c) => (c < 0 ? `-${money(-c)}` : money(c));
   const cell = "overflow:hidden;padding:2px 3px;vertical-align:bottom;border:1px solid rgb(204,204,204)";
   const num = `${cell};text-align:right`;
   const td = (v, style = num) => `<td style="${style}">${v}</td>`;
   const area = d.total_area_sqft || rules.total_area_sqft;
   const M = d.members || [];
-  const row = (label, f, style = num) => `<tr style="height:21px">${td(esc(label), cell)}${M.map((m) => td(f(m), style)).join("")}</tr>`;
-  const pay = esc(rules.pay_to || "Zelle").replace(/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g, (e) => `<b><a href="mailto:${e}">${e}</a></b>`);
-  const link = rules.ledger_url ? `<a href="${esc(rules.ledger_url)}">${esc(rules.ledger_link || "Shop Cost")}</a>` : esc(rules.ledger_link || "");
+  const row = (label, f, style = num) => `<tr style="height:21px">${td(label, cell)}${M.map((m) => td(f(m), style)).join("")}</tr>`;
+  const pay = esc(rules.pay_to || E("default_pay_method")).replace(/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g, (e) => `<b><a href="mailto:${e}">${e}</a></b>`);
+  const link = rules.ledger_url ? `<a href="${esc(rules.ledger_url)}">${esc(rules.ledger_link || E("default_link_text"))}</a>` : esc(rules.ledger_link || "");
   const H = [];
   H.push(`<div dir="ltr">${esc(rules.greeting)}`);
-  H.push(`<div><br></div><div>See the table below for this month's shop invoice.${link ? ` You may always take a look at the ledger directly: ${link}.` : ""} Please send the payment to ${pay}. Your payment is on the last line <b>in bold</b>. Please pay by ${monthName} ${ordinal(rules.due_day)}.</div>`);
-  H.push(`<div><br></div><div>Notes for this month:</div><div><ul>${buildNotes(rules, d, adminNote).map((n) => `<li style="margin-left:15px">${esc(n)}</li>`).join("")}</ul></div>`);
-  H.push(`<div>Split Table:</div><div><table cellspacing="0" cellpadding="0" dir="ltr" border="1" style="table-layout:fixed;font-size:10pt;font-family:Arial;border-collapse:collapse;border-style:none"><tbody>`);
+  H.push(`<div><br></div><div>${link ? H_("intro_ledger", { link: raw(link) }) : H_("intro")} ${H_("pay", { pay: raw(pay), bold: raw(`<b>${H_("in_bold")}</b>`), ...due })}</div>`);
+  H.push(`<div><br></div><div>${t("invoice_email.text.notes_heading")}</div><div><ul>${buildNotes(rules, d, adminNote).map((n) => `<li style="margin-left:15px">${esc(n)}</li>`).join("")}</ul></div>`);
+  H.push(`<div>${H_("table_heading")}</div><div><table cellspacing="0" cellpadding="0" dir="ltr" border="1" style="table-layout:fixed;font-size:10pt;font-family:Arial;border-collapse:collapse;border-style:none"><tbody>`);
   H.push(`<tr style="height:21px">${td("", cell)}${M.map((m) => td(esc(m.name), `${cell};font-weight:bold`)).join("")}</tr>`);
-  H.push(row("Personal Space (sq ft)", (m) => esc(String(m.weight_sqft ?? rules.default_weight_sqft)), `${num};color:rgb(74,134,232)`));
-  H.push(row("Paid", (m) => money((m.expense_cents ?? Math.max(0, m.credits_cents)) + m.offsets_cents)));
-  H.push(row("Received", (m) => money(m.received_cents ?? Math.max(0, -m.credits_cents))));
-  H.push(row("Personal %", (m) => `${(((m.weight_sqft ?? rules.default_weight_sqft) / area) * 100).toFixed(2)}%`));
-  if (M.some((m) => m.paid_cents)) H.push(row("Already paid", (m) => money(m.paid_cents)));
-  if (M.some((m) => m.carry_cents)) H.push(row("Earlier months", (m) => signed(-m.carry_cents)));
-  H.push(row(d.mode === "split" ? "Share of rent" : "Baseline Payment", (m) => signed(-m.charge_cents), `${num};color:rgb(60,120,216)`));
-  H.push(row("Split (of 'All' Costs)", (m) => signed(-(m.split_cents ?? 0))));
-  H.push(row("Owed", (m) => signed(-m.due_cents), `${num};font-weight:bold`));
+  H.push(row(rowLabel("space"), (m) => esc(String(m.weight_sqft ?? rules.default_weight_sqft)), `${num};color:rgb(74,134,232)`));
+  H.push(row(rowLabel("paid"), (m) => money((m.expense_cents ?? Math.max(0, m.credits_cents)) + m.offsets_cents)));
+  H.push(row(rowLabel("received"), (m) => money(m.received_cents ?? Math.max(0, -m.credits_cents))));
+  H.push(row(rowLabel("percent"), (m) => `${(((m.weight_sqft ?? rules.default_weight_sqft) / area) * 100).toFixed(2)}%`));
+  if (M.some((m) => m.paid_cents)) H.push(row(rowLabel("already_paid"), (m) => money(m.paid_cents)));
+  if (M.some((m) => m.carry_cents)) H.push(row(rowLabel("earlier"), (m) => signed(-m.carry_cents)));
+  H.push(row(rowLabel(d.mode === "split" ? "share" : "baseline"), (m) => signed(-m.charge_cents), `${num};color:rgb(60,120,216)`));
+  H.push(row(rowLabel("split"), (m) => signed(-(m.split_cents ?? 0))));
+  H.push(row(rowLabel("owed"), (m) => signed(-m.due_cents), `${num};font-weight:bold`));
   H.push(`</tbody></table></div>`);
-  H.push(`<div><br></div><div>If you have any questions, please feel free to reach out to me directly via text or email!</div><div><br></div>`);
+  H.push(`<div><br></div><div>${t("invoice_email.closing")}</div><div><br></div>`);
   H.push(String(rules.signature || "").split(/\r?\n/).map((l) => `<div>${esc(l)}</div>`).join(""));
   H.push(`</div>`);
   return H.join("\n");
@@ -268,8 +275,12 @@ export async function recomputeInvoices(env, period) {
 }
 
 // ---------------------------------------------------------------- pages (admin only)
-const badge = (cls, t) => `<span class="badge ${cls}">${esc(t)}</span>`;
-const statusBadge = (s) => (s === "sent" ? badge("ok", "sent") : s === "drafted" ? badge("info", "drafted") : badge("warn", "computed"));
+const STATUS_CLASS = { sent: "ok", drafted: "info", computed: "warn" };
+const INV_STATUS = tGroup("labels.invoice_status");
+const badge = (cls, html) => `<span class="badge ${cls}">${html}</span>`;
+const statusBadge = (s) => { const k = STATUS_CLASS[s] ? s : "computed"; return badge(STATUS_CLASS[k], esc(INV_STATUS[k])); };
+const label = (groupKey, v) => esc(tGroup(groupKey)[v] || v || "");
+const back = () => `<p class="back"><a href="/invoices">${t("common.back_to", { page: plain("invoices.title") })}</a></p>`;
 function loadLines(row) { try { return JSON.parse(row.lines_json); } catch { return { members: [] }; } }
 
 async function listPage(env, user, url) {
@@ -281,52 +292,55 @@ async function listPage(env, user, url) {
   const rows = periods.map((p) => {
     const i = invMap.get(p), l = llMap.get(p);
     const d = i ? loadLines(i) : null;
-    return `<tr><td><a href="/invoices/${p}">${esc(periodLabel(p))}</a></td><td class="n">${l ? money(l.c) : `<span class="muted">none</span>`}</td><td class="n">${d ? money(d.due_total_cents) : ""}</td><td>${i ? statusBadge(i.status) : badge("mute", "not computed")}</td><td>${i ? esc(String(i.computed_at).slice(0, 16).replace("T", " ")) : ""}</td></tr>`;
+    return `<tr><td><a href="/invoices/${p}">${esc(periodLabel(p))}</a></td><td class="n">${l ? money(l.c) : `<span class="muted">${t("invoices.none")}</span>`}</td><td class="n">${d ? money(d.due_total_cents) : ""}</td><td>${i ? statusBadge(i.status) : badge("mute", t("invoices.not_computed"))}</td><td>${i ? esc(String(i.computed_at).slice(0, 16).replace("T", " ")) : ""}</td></tr>`;
   }).join("");
-  const err = url.searchParams.get("err") ? `<div class="banner danger">Use a month like 2027-01.</div>` : "";
-  return layout("Member invoice", `${err}<h1>Member invoice</h1>
-<p class="muted">Computed when the landlord's invoices for a month are imported. A monthly routine puts the text in a Gmail draft for Gabe to send; nothing is sent from here.</p>
-<p><a href="/invoices/rules">Invoice rules</a></p>
-<table class="t"><tr><th>Month</th><th class="n">Landlord invoiced</th><th class="n">Members owe</th><th>Status</th><th>Computed (UTC)</th></tr>${rows || `<tr><td colspan="5" class="muted">No landlord invoices imported yet.</td></tr>`}</table>
-<h2>Compute a month</h2><form method="post" action="/invoices/compute"><label>Month (YYYY-MM)</label><input type="text" name="period" placeholder="2027-01" required><button class="btn small primary" type="submit">Compute</button></form>`, user);
+  const err = url.searchParams.get("err") ? `<div class="banner danger">${t("invoices.bad_month")}</div>` : "";
+  return layout(plain("invoices.title"), `${err}<h1>${t("invoices.title")}</h1>
+<p class="muted">${t("invoices.help")}</p>
+<p class="back"><a href="/invoices/rules">${t("invoices.rules_link")}</a></p>
+${table(`<tr><th>${t("invoices.col_month")}</th><th class="n">${t("invoices.col_landlord")}</th><th class="n">${t("invoices.col_owe")}</th><th>${t("invoices.col_status")}</th><th>${t("invoices.col_computed")}</th></tr>${rows || `<tr><td colspan="5" class="muted">${t("invoices.empty")}</td></tr>`}`)}
+<h2>${t("invoices.compute_heading")}</h2><form method="post" action="/invoices/compute"><label>${t("invoices.compute_month")}</label><input type="month" name="period" placeholder="${attr("invoices.compute_placeholder")}" required><button class="btn small primary" type="submit">${t("invoices.compute")}</button></form>`, user);
 }
 
 async function detailPage(env, user, period) {
   const row = await env.DB.prepare("SELECT * FROM member_invoices WHERE period = ?").bind(period).first();
   if (!row) {
-    return layout(periodLabel(period), `<p><a href="/invoices">← Member invoice</a></p><h1>${esc(periodLabel(period))}</h1><p>Not computed yet.</p>
-<form method="post" action="/invoices/${period}/recompute"><button class="btn primary" type="submit">Compute now</button></form>`, user);
+    return layout(periodLabel(period), `${back()}<h1>${esc(periodLabel(period))}</h1><p>${t("invoices.not_computed_yet")}</p>
+<form method="post" action="/invoices/${period}/recompute"><button class="btn primary" type="submit">${t("invoices.compute_now")}</button></form>`, user);
   }
   const d = loadLines(row);
   const members = d.members || [];
-  const tbl = members.map((m) => `<tr><td>${esc(m.name)}${m.status !== "active" ? ` ${badge("mute", m.status)}` : ""}${m.pays_by === "direct_ach" ? ` ${badge("info", "direct ACH")}` : ""}</td><td class="n">${money(m.charge_cents)}<br><small class="muted">${esc(m.source)}</small></td><td class="n">${m.credits_cents ? money(m.credits_cents) : ""}</td><td class="n">${m.offsets_cents ? money(m.offsets_cents) : ""}</td><td class="n">${m.paid_cents ? money(m.paid_cents) : ""}</td><td class="n">${m.carry_cents ? money(m.carry_cents) : ""}</td><td class="n"><b>${money(m.due_cents)}</b></td></tr>`).join("");
+  const tbl = members.map((m) => `<tr><td>${esc(m.name)}${m.status !== "active" ? ` ${badge("mute", label("labels.status", m.status))}` : ""}${m.pays_by === "direct_ach" ? ` ${badge("info", t("invoices.direct_ach"))}` : ""}</td><td class="n">${money(m.charge_cents)}<br><small class="muted">${label("labels.charge_source", m.source)}</small></td><td class="n">${m.credits_cents ? money(m.credits_cents) : ""}</td><td class="n">${m.offsets_cents ? money(m.offsets_cents) : ""}</td><td class="n">${m.paid_cents ? money(m.paid_cents) : ""}</td><td class="n">${m.carry_cents ? money(m.carry_cents) : ""}</td><td class="n"><b>${money(m.due_cents)}</b></td></tr>`).join("");
   const credits = members.flatMap((m) => (m.credit_items || []).map((c) => ({ ...c, name: m.name })));
-  const credTbl = credits.length ? `<table class="t"><tr><th>Member</th><th>Vendor</th><th class="n">Amount</th><th>Expense</th></tr>${credits.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.vendor)}</td><td class="n">${money(c.cents)}</td><td>${c.expense_id ? `<a href="/expenses/${Number(c.expense_id)}">#${Number(c.expense_id)}</a>` : `<span class="muted">ledger #${Number(c.ledger_id)}</span>`}</td></tr>`).join("")}</table>` : `<p class="muted">No expense credits this month.</p>`;
-  const ll = (d.landlord_lines || []).map((l) => `<tr><td>${esc(l.suite || "")}</td><td>${esc(l.invoice_no || "")}</td><td>${esc(l.line || "")}</td><td class="n">${money(l.cents)}</td></tr>`).join("");
-  const warn = d.recomputed_after ? `<div class="banner danger">Recomputed after it was marked ${esc(d.recomputed_after)}: the Gmail ${d.recomputed_after === "sent" ? "mail that went out" : "draft"} may show the old numbers.</div>` : "";
+  const credTbl = credits.length ? table(`<tr><th>${t("invoices.col_member")}</th><th>${t("invoices.col_vendor")}</th><th class="n">${t("invoices.col_amount")}</th><th>${t("invoices.col_expense")}</th></tr>${credits.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.vendor)}</td><td class="n">${money(c.cents)}</td><td>${c.expense_id ? `<a href="/expenses/${Number(c.expense_id)}">#${Number(c.expense_id)}</a>` : `<span class="muted">${t("invoices.ledger_ref", { id: Number(c.ledger_id) })}</span>`}</td></tr>`).join("")}`) : `<p class="muted">${t("invoices.credits_empty")}</p>`;
+  const ll = (d.landlord_lines || []).map((l) => `<tr><td>${esc(l.suite || "")}</td><td>${esc(l.invoice_no || "")}</td><td>${label("labels.line", l.line)}</td><td class="n">${money(l.cents)}</td></tr>`).join("");
+  const warn = d.recomputed_after ? `<div class="banner danger">${t(d.recomputed_after === "sent" ? "invoices.recomputed_sent" : "invoices.recomputed_drafted")}</div>` : "";
   const st = row.status;
-  const btn = (to, label) => `<form method="post" action="/invoices/${period}/status" style="display:inline"><input type="hidden" name="status" value="${to}"><button class="btn small" type="submit">${label}</button></form>`;
-  return layout(periodLabel(period), `<p><a href="/invoices">← Member invoice</a></p>${warn}
+  const btn = (to, key) => `<form method="post" action="/invoices/${period}/status" style="display:inline"><input type="hidden" name="status" value="${to}"><button class="btn small" type="submit">${t(key)}</button></form>`;
+  const meta = { mode: label("labels.invoice_mode", d.mode), computed: row.computed_at, drafted: row.drafted_at || "" };
+  const copied = esc(JSON.stringify(plain("invoices.copied")));
+  const confirmRecompute = st !== "computed" ? ` onsubmit="return confirm(${esc(JSON.stringify(plain("invoices.recompute_confirm", { status: INV_STATUS[st] || st })))})"` : "";
+  return layout(periodLabel(period), `${back()}${warn}
 <h1>${esc(periodLabel(period))} ${statusBadge(st)}</h1>
-<p class="muted">Mode: ${esc(d.mode)} · computed ${esc(row.computed_at)}${row.drafted_at ? ` · drafted ${esc(row.drafted_at)}` : ""}</p>
-<h2>Breakdown</h2>
-<table class="t"><tr><th>Member</th><th class="n">Charge</th><th class="n">Expense credits</th><th class="n">Offsets</th><th class="n">Already paid</th><th class="n">Carried</th><th class="n">Due</th></tr>${tbl}
-<tr><th>Total</th><th class="n">${money(d.charges_total_cents)}</th><th></th><th></th><th></th><th></th><th class="n">${money(d.due_total_cents)}</th></tr></table>
-<p class="muted">Rent ${money(d.rent_cents)} · electricity ${money(d.electricity_cents)} · BKIA Fund covers ${money(d.fund_covers_cents)} · flex intake ${money(d.flex?.intake_cents || 0)}</p>
-<h2>Landlord invoices</h2><table class="t"><tr><th>Suite</th><th>No.</th><th>Line</th><th class="n">Amount</th></tr>${ll || `<tr><td colspan="4" class="muted">None recorded for this month.</td></tr>`}</table>
-<h2>Expense credits used</h2>${credTbl}
-<h2>Email</h2>
-<p><b>To:</b> ${esc(d.rules_used?.to || "(set the list address on Invoice rules)")}<br><b>Subject:</b> ${esc(row.subject)}</p>
-${row.html_body ? `<p class="muted">As it will look in Gmail (the routine puts this in the draft):</p><div id="invhtml" style="background:#fff;color:#000;padding:1rem;overflow-x:auto;border:1px solid #ccc">${row.html_body}</div>
-<p class="muted">Plain-text version:</p>` : `<p class="muted">Plain text only (computed before the table version, or kept as drafted):</p>`}
+<p class="muted">${t(row.drafted_at ? "invoices.meta_drafted" : "invoices.meta", { ...meta, mode: raw(meta.mode) })}</p>
+<h2>${t("invoices.breakdown")}</h2>
+${table(`<tr><th>${t("invoices.col_member")}</th><th class="n">${t("invoices.col_charge")}</th><th class="n">${t("invoices.col_credits")}</th><th class="n">${t("invoices.col_offsets")}</th><th class="n">${t("invoices.col_paid")}</th><th class="n">${t("invoices.col_carried")}</th><th class="n">${t("invoices.col_due")}</th></tr>${tbl}
+<tr><th>${t("common.total")}</th><th class="n">${money(d.charges_total_cents)}</th><th></th><th></th><th></th><th></th><th class="n">${money(d.due_total_cents)}</th></tr>`)}
+<p class="muted">${t("invoices.summary", { rent: money(d.rent_cents), electricity: money(d.electricity_cents), fund: money(d.fund_covers_cents), flex: money(d.flex?.intake_cents || 0) })}</p>
+<h2>${t("invoices.landlord_heading")}</h2>${table(`<tr><th>${t("invoices.col_suite")}</th><th>${t("invoices.col_no")}</th><th>${t("invoices.col_line")}</th><th class="n">${t("invoices.col_amount")}</th></tr>${ll || `<tr><td colspan="4" class="muted">${t("invoices.landlord_empty")}</td></tr>`}`)}
+<h2>${t("invoices.credits_heading")}</h2>${credTbl}
+<h2>${t("invoices.email_heading")}</h2>
+<p><b>${t("invoices.to")}</b> ${d.rules_used?.to ? esc(d.rules_used.to) : t("invoices.no_to")}<br><b>${t("invoices.subject")}</b> ${esc(row.subject)}</p>
+${row.html_body ? `<p class="muted">${t("invoices.gmail_version")}</p><div id="invhtml" style="background:#fff;color:#000;padding:1rem;overflow-x:auto;border:1px solid #ccc">${row.html_body}</div>
+<p class="muted">${t("invoices.plain_version")}</p>` : `<p class="muted">${t("invoices.plain_only")}</p>`}
 <pre class="inv" id="inv">${esc(row.body)}</pre>
-<button class="btn small" type="button" onclick="navigator.clipboard.writeText(document.getElementById('inv').innerText).then(()=>{this.textContent='Copied'})">Copy</button>
-<a class="btn small" href="/invoices/${period}.json">JSON</a>
-<h2>Actions</h2>
-<form method="post" action="/invoices/${period}/recompute" style="display:inline"${st !== "computed" ? ` onsubmit="return confirm('This invoice is marked ${st}. Recompute anyway?')"` : ""}><button class="btn small primary" type="submit">Recompute</button></form>
-${st === "computed" ? btn("drafted", "Mark drafted") : ""}${st !== "sent" ? btn("sent", "Mark sent") : ""}${st !== "computed" ? btn("computed", "Reopen") : ""}
-<h2>Note for this month</h2>
-<form method="post" action="/invoices/${period}/note"><textarea name="note" maxlength="2000" placeholder="Extra lines for the notes, one per line">${esc(row.note || "")}</textarea><button class="btn small" type="submit">Save note${st === "computed" ? " and recompute" : ""}</button></form>`, user);
+<button class="btn small" type="button" onclick="navigator.clipboard.writeText(document.getElementById('inv').innerText).then(()=>{this.textContent=${copied}})">${t("invoices.copy")}</button>
+<a class="btn small" href="/invoices/${period}.json">${t("invoices.json")}</a>
+<h2>${t("invoices.actions")}</h2>
+<form method="post" action="/invoices/${period}/recompute" style="display:inline"${confirmRecompute}><button class="btn small primary" type="submit">${t("invoices.recompute")}</button></form>
+${st === "computed" ? btn("drafted", "invoices.mark_drafted") : ""}${st !== "sent" ? btn("sent", "invoices.mark_sent") : ""}${st !== "computed" ? btn("computed", "invoices.reopen") : ""}
+<h2>${t("invoices.note_heading")}</h2>
+<form method="post" action="/invoices/${period}/note"><textarea name="note" maxlength="2000" placeholder="${attr("invoices.note_placeholder")}">${esc(row.note || "")}</textarea><button class="btn small" type="submit">${t(st === "computed" ? "invoices.save_note_recompute" : "invoices.save_note")}</button></form>`, user);
 }
 
 async function storedRules(env) {
@@ -335,18 +349,15 @@ async function storedRules(env) {
 }
 function rulesPage(user, rules, stored, err = "", draft = null) {
   const text = draft ?? JSON.stringify(stored ?? {}, null, 2);
-  return layout("Invoice rules", `<p><a href="/invoices">← Member invoice</a></p>${err ? `<div class="banner danger">${esc(err)}</div>` : ""}
-<h1>Invoice rules</h1>
-<p class="muted">Only the settings you put here are stored; everything else uses the defaults. Saving recomputes every month that isn't drafted or sent yet.</p>
-<form method="post" action="/invoices/rules"><label>Your settings (JSON)</label><textarea name="rules" style="min-height:18rem;font-family:monospace;font-size:.85rem">${esc(text)}</textarea>
-<button class="btn primary" type="submit">Save rules</button></form>
-<h2>In effect</h2><pre class="inv">${esc(JSON.stringify(rules, null, 2))}</pre>
-<h2>What they mean</h2><ul class="muted" style="font-size:.9rem">
-<li><b>mode</b>: "baseline": every member pays their expected amount for the month, or baseline_cents; the BKIA Fund covers the rest of the rent. "split": the landlord lines in split_lines are split by space, share = (personal sq ft + public area / members) / total_area_sqft.</li>
-<li><b>member_types</b>: member types that get a line. Flex members pay a flat fee into the BKIA Fund and only show in the notes (flex_types, flex_rate_cents).</li>
-<li><b>carry_balance</b>: fold earlier months' balance into this invoice ("both", "credit_only" or "none"). Members whose pays_by is in carry_skip_pays_by are never carried.</li>
-<li><b>offsets</b>: recurring things a member pays for the shop, e.g. [{"member_id": 12, "cents": 8099, "label": "internet"}]. A dues_offset ledger row for the month replaces the rule.</li>
-<li><b>subject</b> ({month} becomes the month name), <b>to</b>, <b>pay_to</b>, <b>ledger_link</b> (link text) and <b>ledger_url</b> (the sheet's https address), <b>greeting</b>, <b>due_day</b>, <b>signature</b>, <b>extra_notes</b>: the email text.</li></ul>`, user);
+  const help = Object.entries(tGroup("invoices.rules_help")).map(([k, v]) => `<li><b>${esc(k)}</b>: ${esc(v)}</li>`).join("\n");
+  return layout(plain("invoices.rules_title"), `${back()}${err ? `<div class="banner danger">${esc(err)}</div>` : ""}
+<h1>${t("invoices.rules_title")}</h1>
+<p class="muted">${t("invoices.rules_help_intro")}</p>
+<form method="post" action="/invoices/rules"><label>${t("invoices.rules_label")}</label><textarea name="rules" style="min-height:18rem;font-family:monospace;font-size:.85rem">${esc(text)}</textarea>
+<button class="btn primary" type="submit">${t("invoices.rules_save")}</button></form>
+<h2>${t("invoices.rules_in_effect")}</h2><pre class="inv">${esc(JSON.stringify(rules, null, 2))}</pre>
+<h2>${t("invoices.rules_meaning")}</h2><ul class="muted" style="font-size:.9rem">
+${help}</ul>`, user);
 }
 
 // Routes: /invoices, /invoices/rules, /invoices/compute, /invoices/YYYY-MM[.json], /invoices/YYYY-MM/(recompute|status|note)
@@ -355,13 +366,13 @@ export async function invoicesRoute(request, env, ctx, user, url) {
   if (user.role !== "admin") return redirect("/me");
   const path = url.pathname.replace(/\/+$/, "");
   const method = request.method;
-  if (method === "POST" && !sameOrigin(request)) return new Response("Forbidden", { status: 403 });
+  if (method === "POST" && !sameOrigin(request)) return new Response(plain("errors.forbidden"), { status: 403 });
   if (path === "/invoices" && method === "GET") return listPage(env, user, url);
   if (path === "/invoices/rules" && method === "GET") return rulesPage(user, await getRules(env), await storedRules(env));
   if (path === "/invoices/rules" && method === "POST") {
     const o = await form(request);
     let parsed;
-    try { parsed = JSON.parse(o.rules || "{}"); } catch { return rulesPage(user, await getRules(env), null, "That isn't valid JSON.", o.rules); }
+    try { parsed = JSON.parse(o.rules || "{}"); } catch { return rulesPage(user, await getRules(env), null, plain("invoices.errors.bad_json"), o.rules); }
     const v = validateRules(parsed);
     if (v.error) return rulesPage(user, await getRules(env), null, v.error, o.rules);
     await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('invoice_rules', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(parsed)).run();
@@ -379,7 +390,7 @@ export async function invoicesRoute(request, env, ctx, user, url) {
   if (m && method === "GET" && validPeriod(m[1])) {
     const row = await env.DB.prepare("SELECT * FROM member_invoices WHERE period = ?").bind(m[1]).first();
     const h = { "content-type": "application/json; charset=utf-8", "cache-control": "private, no-store" };
-    if (!row) return new Response(JSON.stringify({ error: "not computed" }), { status: 404, headers: h });
+    if (!row) return new Response(JSON.stringify({ error: plain("invoices.json_not_computed") }), { status: 404, headers: h });
     const d = loadLines(row);
     return new Response(JSON.stringify({ period: row.period, status: row.status, subject: row.subject, body: row.body, html_body: row.html_body || null, to: d.rules_used?.to || "", computed_at: row.computed_at, drafted_at: row.drafted_at, lines: d.members }), { headers: h });
   }

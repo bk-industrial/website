@@ -306,16 +306,16 @@ test("admin pages render, escape names, and show personal money separately", asy
     assert.match(res.headers.get("cache-control"), /no-store/);
   }
   const ov = await (await call(env, "/?m=2026-11", { cookie })).text();
-  assert.match(ov, /Received · Gabe&#39;s personal/);
+  assert.match(ov, /Received \(Gabe's personal\)/);
   assert.match(ov, /\$0\.50/); // personal dues shown on their own
   assert.match(ov, /\$5,300\.00 from personal/);
-  assert.match(ov, /Sheet agreement/);
+  assert.match(ov, /Sheet check/);
   const dues = await (await call(env, "/dues?m=2026-11", { cookie })).text();
   assert.match(dues, /Unverified \(ACH\)/);
   assert.match(dues, /Missing/);
   assert.match(dues, /Gabe personal/);
   const cmp = await (await call(env, "/compare?m=2026-11", { cookie })).text();
-  assert.match(cmp, /Sheet snapshot taken 2026-12-20T10:00:00Z/);
+  assert.match(cmp, /Sheet snapshot from 2026-12-20T10:00:00Z/);
   assert.match(cmp, /Only in sheet/);
   assert.equal((await call(env, "/ledger/99999", { cookie })).status, 404);
 });
