@@ -264,3 +264,59 @@ test("photos sent with a report show on the dashboard", async () => {
   const mail = decodeMime(env.__sent[0].raw);
   assert.match(mail.text, new RegExp(`Photo: ${BASE}/photo/${key}`));
 });
+
+test("the dashboard updates in place instead of reloading", async () => {
+  const env = setup();
+  const dash = await getPage(env, "/dashboard");
+  assert.doesNotMatch(dash, /http-equiv="refresh"/i, "no full page reload");
+  assert.ok(dash.includes('<div id="live">'), "the data sits in one box the script swaps");
+  const js = dash.match(/<script>([\s\S]*?)<\/script>/)[1];
+  assert.ok(js.includes("getElementById('live')") && js.includes("visibilitychange"), "the script swaps #live and pauses while hidden");
+  assert.ok(dash.includes('<details id="history">'), "the history keeps an id so its open state survives");
+  assert.ok(dash.includes(`<h2>${t("dashboard.reportsHeading")}</h2>`) && dash.includes(`<h2>${t("dashboard.toBuyHeading")}</h2>`));
+  assert.ok(dash.includes(t("dashboard.none")) && dash.includes(t("list.empty")));
+  const cookie = await signIn(env);
+  const adminDash = await getPage(env, "/dashboard", { cookie });
+  assert.doesNotMatch(adminDash, /<script>/, "admins typing a note don't get swapped out");
+});
+
+test("a member can report a supply without knowing its type", async () => {
+  const env = setup();
+  const html = await getPage(env, "/s/test-screws");
+  assert.ok(html.includes(`<option value="unspecified">${t("scan.notSure")}</option>`));
+  const res = await call(env, "/s/test-screws", { method: "POST", multipart: { kind: "low", variant: "unspecified" } });
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get("location"), "/s/test-screws/thanks");
+  const row = env.DB._db.prepare("SELECT variant, kind FROM reports WHERE item_id = 4").get();
+  assert.deepEqual({ ...row }, { variant: null, kind: "low" });
+  assert.equal(env.__sent.length, 1, "the alert goes out");
+  const again = await getPage(env, "/s/test-screws");
+  assert.ok(again.includes(`<b>${t("scan.unspecified")}</b>`), "the page shows an unspecified report");
+  const bad = await call(env, "/s/test-screws", { method: "POST", multipart: { kind: "low", variant: "Size Z" } });
+  assert.equal(bad.headers.get("location"), "/s/test-screws", "an unknown type still goes back to the form");
+});
+
+test("the nav marks the current page", async () => {
+  const env = setup();
+  for (const [path, href] of [["/", "/"], ["/list", "/list"], ["/dashboard", "/dashboard"]]) {
+    const html = await getPage(env, path);
+    const current = [...html.matchAll(/<a href="([^"]*)" aria-current="page">/g)].map((m) => m[1]);
+    assert.deepEqual(current, [href], `${path} marks only its own link`);
+  }
+  const scan = await getPage(env, "/s/test-saw");
+  assert.doesNotMatch(visible(scan), /aria-current/);
+});
+
+test("phone touch targets and jump links", async () => {
+  const env = setup();
+  const home = await getPage(env, "/");
+  assert.ok(home.includes('href="#machines"') && home.includes('id="machines"') && home.includes('href="#supplies"') && home.includes('id="supplies"'));
+  const form = await getPage(env, "/s/test-saw?k=problem");
+  assert.ok(form.includes(`<a class="btn small" href="/s/test-saw">${t("scan.change")}</a>`));
+  assert.ok(form.includes('<input class="vh" type="file" id="photo"') && form.includes(`<label class="btn pick" for="photo">${t("scan.photo")}</label>`));
+  assert.ok(form.includes('id="photo-name"'));
+  const saw = await getPage(env, "/s/test-saw");
+  assert.ok(saw.includes(`<a class="btn dark" href="https://example.com/safety"`), "safety is the filled button");
+  const qr = await getPage(env, "/qr");
+  assert.match(qr, /\.labels\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+});

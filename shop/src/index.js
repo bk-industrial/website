@@ -13,6 +13,8 @@ const SHOP_INBOX = "shop@bkindustrial.art";
 const SESSION_COOKIE = "bkia_shop_session";
 const RATE_LIMIT = 30; // reports or bumps per 10 minutes, shop-wide
 const MAX_PHOTO = 8 * 1024 * 1024;
+// The "Not sure" choice on items with options; stored as no variant.
+const NOT_SURE = "unspecified";
 
 const KIND_LABEL = {
   low: tPlain("kind.low"),
@@ -166,6 +168,7 @@ function itemLabel(name, variant) {
 // The name field remembers the last name typed on this phone; the buttons say they're sending.
 function reportScript() {
   return `(function(){var f=document.getElementById('f'),n=document.getElementById('name');try{n.value=localStorage.getItem('bkiaName')||''}catch(e){}
+var p=document.getElementById('photo'),pn=document.getElementById('photo-name');if(p&&pn)p.addEventListener('change',function(){pn.textContent=p.files&&p.files[0]?p.files[0].name:''});
 f.addEventListener('submit',function(ev){try{localStorage.setItem('bkiaName',n.value)}catch(e){};var s=ev.submitter,b=f.querySelectorAll('button');setTimeout(function(){b.forEach(function(x){x.disabled=true});if(s)s.textContent=${jsText(tPlain("scan.sending"))}},0)})})()`;
 }
 
@@ -184,7 +187,9 @@ header.top .wrap{display:flex;align-items:center;justify-content:space-between;g
 .brand b{display:block;font-size:1.05rem;line-height:1.1}
 .brand small{display:block;color:var(--muted);font-size:.78rem}
 nav{display:flex;gap:.2rem .9rem;flex-wrap:wrap}
-nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 .1rem;color:var(--ink);font-weight:700;font-size:.95rem}
+nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 .1rem;color:var(--ink);font-weight:700;font-size:.95rem;text-decoration:none}
+nav a:hover{text-decoration:underline}
+nav a[aria-current=page]{text-decoration:underline;text-decoration-thickness:3px;text-decoration-color:var(--signal)}
 @media (max-width:540px){nav{width:100%;justify-content:space-between;border-top:1px solid var(--paper-deep)}}
 h1{font-size:2rem;line-height:1.1;margin:.2rem 0 .5rem}
 h2{font-size:1.2rem;margin:2rem 0 .6rem;text-transform:uppercase;letter-spacing:.04em}
@@ -214,11 +219,17 @@ ul.items a{display:flex;justify-content:space-between;align-items:center;gap:.6r
 ul.items .area{color:var(--muted);font-size:.85rem}
 input[type=text],input[type=email],input[type=url],input[type=number],input[type=search],textarea,select{width:100%;min-height:48px;font:inherit;padding:.7rem;border:2px solid var(--ink);background:#fffdf8;color:var(--ink);border-radius:0}
 input[type=file]{font-size:1rem;max-width:100%;padding:.5rem 0}
+.vh{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.btn.pick{display:inline-flex;width:auto;min-height:48px;margin:1rem .6rem .3rem 0;padding:.5rem 1rem;font-size:1rem}
+.vh:focus-visible+.pick{outline:3px solid var(--signal);outline-offset:2px}
+.kindbar{display:flex;align-items:center;justify-content:space-between;gap:.6rem}
+.kindbar .btn.small{margin:0}
 textarea{min-height:6rem}
 label{display:block;font-weight:700;margin:1rem 0 .3rem}
 .card{border:2px solid var(--ink);background:#fffdf8;padding:.9rem 1rem;margin:.7rem 0}
 .card.danger{border-color:var(--danger)}
-.card h3{margin:0 0 .25rem;font-size:1.1rem}
+.card h3,.card h4{margin:0 0 .25rem;font-size:1.1rem}
+h3.group{font-size:1rem;margin:1.2rem 0 .4rem;text-transform:uppercase;letter-spacing:.04em}
 .card .meta{color:var(--muted);font-size:.9rem}
 .card pre{white-space:pre-wrap;font-family:inherit;margin:.5rem 0 0}
 .card img{max-width:100%;width:180px;max-height:180px;object-fit:cover;display:block;margin-top:.5rem;border:1px solid var(--ink)}
@@ -247,7 +258,8 @@ summary{cursor:pointer;font-weight:700;padding:.6rem 0;min-height:44px}
 .tabs{display:flex;gap:1rem}
 .tabs a{display:inline-flex;align-items:center;min-height:44px;font-weight:700}
 .tabs a.on{text-decoration:underline;text-decoration-thickness:3px}
-.labels{display:grid;grid-template-columns:1fr 1fr;gap:.25in}
+.labels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.25in}
+.label>div:last-child{min-width:0}
 @media screen and (max-width:640px){.labels{grid-template-columns:1fr}}
 .label{border:1.5px dashed var(--ink);padding:.2in;display:flex;gap:.2in;align-items:center;break-inside:avoid;page-break-inside:avoid;background:#fff}
 .label .qr{width:1.6in;height:1.6in;flex:none}
@@ -255,19 +267,20 @@ summary{cursor:pointer;font-weight:700;padding:.6rem 0;min-height:44px}
 .label b{font-size:1.15rem;display:block;line-height:1.15}
 .label .how{font-size:.85rem;margin-top:.3rem}
 .label .tag{font-size:.7rem;margin-top:.4rem;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
-@media print{header.top,footer.bottom,.noprint{display:none!important}body,html{background:#fff}.wrap{width:100%}.label{border-color:#999}.labels{grid-template-columns:1fr 1fr}@page{size:letter;margin:.4in}}
+@media print{header.top,footer.bottom,.noprint{display:none!important}body,html{background:#fff}.wrap{width:100%}.label{border-color:#999}.labels{grid-template-columns:repeat(2,minmax(0,1fr))}@page{size:letter;margin:.4in}}
 `;
 
 function page(title, body, opts = {}) {
+  // opts.nav names the nav link for this page, so it shows as the current one.
+  const navLink = (href, text) => `<a href="${href}"${opts.nav === href ? ' aria-current="page"' : ""}>${text}</a>`;
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${t("site.pageTitle", { title })}</title>
 <meta name="description" content="${t("site.description")}">
 ${opts.noindex ? '<meta name="robots" content="noindex">' : ""}
-${opts.refresh ? `<meta http-equiv="refresh" content="${opts.refresh}">` : ""}
 <link rel="icon" href="https://bkindustrial.art/images/favicon.png">
 <style>${CSS}</style></head><body>
 <header class="top"><div class="wrap"><a class="brand" href="/"><span class="mark">${t("site.mark")}</span><span><b>${t("site.name")}</b><small>${t("site.org")}</small></span></a>
-<nav><a href="/">${t("site.nav.report")}</a><a href="/list">${t("site.nav.list")}</a><a href="/dashboard">${t("site.nav.dashboard")}</a><a href="/finances">${t("site.nav.finances")}</a></nav></div></header>
+<nav>${navLink("/", t("site.nav.report"))}${navLink("/list", t("site.nav.list"))}${navLink("/dashboard", t("site.nav.dashboard"))}${navLink("/finances", t("site.nav.finances"))}</nav></div></header>
 <main class="wrap">${body}</main>
 <footer class="bottom"><div class="wrap"><a href="https://bkindustrial.art">${t("site.footer.website")}</a> · <a href="/qr">${t("site.footer.qr")}</a> · <a href="/admin">${t("site.footer.admin")}</a></div></footer>
 ${opts.script ? `<script>${opts.script}</script>` : ""}
@@ -299,11 +312,12 @@ async function home(env, url) {
   const supplies = items.filter((i) => i.kind === "supply");
   const body = `<h1>${t("home.heading")}</h1>
 <p>${t("home.intro")}</p>
+<p class="tabs"><a href="#machines">${t("home.machines")}</a><a href="#supplies">${t("home.supplies")}</a></p>
 <input class="search" type="search" id="q" placeholder="${t("home.search")}" aria-label="${t("home.search")}" autocomplete="off">
-<h2>${t("home.machines")}</h2><ul class="items">${machines.map(li).join("")}</ul>
-<h2>${t("home.supplies")}</h2><ul class="items">${supplies.map(li).join("")}</ul>`;
+<h2 id="machines">${t("home.machines")}</h2><ul class="items">${machines.map(li).join("")}</ul>
+<h2 id="supplies">${t("home.supplies")}</h2><ul class="items">${supplies.map(li).join("")}</ul>`;
   const script = `document.getElementById('q').addEventListener('input',function(e){var q=e.target.value.trim().toLowerCase();document.querySelectorAll('ul.items li').forEach(function(li){li.style.display=!q||li.dataset.q.indexOf(q)>-1?'':'none'})})`;
-  return page(tPlain("home.title"), body, { script });
+  return page(tPlain("home.title"), body, { script, nav: "/" });
 }
 
 // The optional note, name and photo fields, shared by every report form.
@@ -311,7 +325,7 @@ function detailFields(isMachine, open) {
   const note = `<label for="note">${isMachine ? t("scan.whatsWrong") : t("scan.note")}</label>
 <textarea id="note" name="note" maxlength="1000" placeholder="${isMachine ? t("scan.placeholderMachine") : t("scan.placeholderSupply")}"></textarea>
 <label for="name">${t("scan.name")}</label><input type="text" id="name" name="name" maxlength="80" autocomplete="given-name">
-<label for="photo">${t("scan.photo")}</label><input type="file" id="photo" name="photo" accept="image/*" capture="environment">`;
+<input class="vh" type="file" id="photo" name="photo" accept="image/*" capture="environment"><label class="btn pick" for="photo">${t("scan.photo")}</label><span id="photo-name" class="muted" aria-live="polite"></span>`;
   return open ? note : `<details><summary>${t("scan.details")}</summary>${note}</details>`;
 }
 
@@ -343,7 +357,7 @@ async function scanPage(env, slug, url) {
       already = openOpts.length ? `<div class="banner">${tHtml("scan.alreadyOptions", { list: openOpts.map((r) => `<b>${r.variant ? esc(r.variant) : t("scan.unspecified")}</b> ${esc(KIND_LABEL[r.kind].toLowerCase())}`).join(", ") })}</div>` : "";
       const pre = url.searchParams.get("v");
       which = `<label for="variant">${t("scan.which")}</label>
-<select id="variant" name="variant" required><option value="">${t("scan.choose")}</option>${opts.map((o) => `<option${o === pre ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+<select id="variant" name="variant" required><option value="">${t("scan.choose")}</option>${opts.map((o) => `<option${o === pre ? " selected" : ""}>${esc(o)}</option>`).join("")}<option value="${NOT_SURE}">${t("scan.notSure")}</option></select>`;
     }
     const body = `${already}${head}${notes}
 <form method="post" action="/s/${esc(slug)}" enctype="multipart/form-data" id="f">${which}
@@ -357,7 +371,7 @@ ${detailFields(false, false)}</form>`;
     const body = `${banner}${head}
 <form method="post" action="/s/${esc(slug)}" enctype="multipart/form-data" id="f">
 <input type="hidden" name="kind" value="${esc(kind)}">
-<div class="banner" style="margin-top:1rem"><b>${esc(KIND_LABEL[kind])}</b> · <a href="/s/${esc(slug)}">${t("scan.change")}</a></div>
+<div class="banner kindbar" style="margin-top:1rem"><b>${esc(KIND_LABEL[kind])}</b><a class="btn small" href="/s/${esc(slug)}">${t("scan.change")}</a></div>
 ${detailFields(isMachine, true)}
 <button class="btn ${kind === "unsafe" ? "danger" : "primary"}" type="submit">${t("scan.send")}</button>
 </form>`;
@@ -365,8 +379,8 @@ ${detailFields(isMachine, true)}
   }
 
   const links = [
-    item.manual_url ? `<a class="btn dark" href="${esc(item.manual_url)}" target="_blank" rel="noopener">${t("scan.manual")}</a>` : "",
-    item.info_url ? `<a class="btn" href="${esc(item.info_url)}" target="_blank" rel="noopener">${t("scan.safety")}</a>` : "",
+    item.manual_url ? `<a class="btn" href="${esc(item.manual_url)}" target="_blank" rel="noopener">${t("scan.manual")}</a>` : "",
+    item.info_url ? `<a class="btn dark" href="${esc(item.info_url)}" target="_blank" rel="noopener">${t("scan.safety")}</a>` : "",
   ].filter(Boolean);
   const actions = `<a class="btn primary" href="/s/${esc(slug)}?k=problem">${t("scan.problem")}</a>
 <a class="btn danger" href="/s/${esc(slug)}?k=unsafe">${t("scan.unsafe")}</a>
@@ -398,7 +412,8 @@ async function submitReport(request, env, ctx, slug) {
   let variant = null;
   if (opts.length) {
     variant = String(form.get("variant") || "");
-    if (!opts.includes(variant)) return redirect(`/s/${slug}`);
+    if (variant === NOT_SURE) variant = null;
+    else if (!opts.includes(variant)) return redirect(`/s/${slug}`);
   }
 
   const since = new Date(Date.now() - 10 * 60 * 1000).toISOString();
@@ -464,7 +479,7 @@ async function dashboard(request, env, url) {
       r.confirmations > 1 ? t("dashboard.repeats", { count: r.confirmations, when: ago(r.updated_at) }) : "",
       r.reporter_name ? t("dashboard.by", { name: r.reporter_name }) : "",
     ].filter(Boolean).join(" · ");
-    return `<div class="card${r.kind === "unsafe" ? " danger" : ""}"><h3><a href="/s/${esc(r.slug)}">${esc(itemLabel(r.item_name, r.variant))}</a> <span class="chip ${r.kind === "unsafe" ? "danger" : "warn"}">${esc(KIND_LABEL[r.kind])}</span></h3>
+    return `<div class="card${r.kind === "unsafe" ? " danger" : ""}"><h4><a href="/s/${esc(r.slug)}">${esc(itemLabel(r.item_name, r.variant))}</a> <span class="chip ${r.kind === "unsafe" ? "danger" : "warn"}">${esc(KIND_LABEL[r.kind])}</span></h4>
 <div class="meta">${meta}</div>
 ${r.note ? `<pre>${esc(r.note)}</pre>` : ""}${r.photo_key ? `<a href="/photo/${esc(r.photo_key)}" target="_blank"><img src="/photo/${esc(r.photo_key)}" alt="${t("dashboard.photoAlt")}" loading="lazy"></a>` : ""}
 ${admin ? `<form method="post" action="/admin/handle" class="handle"><input type="hidden" name="id" value="${r.id}"><input type="text" name="handled_note" placeholder="${t("dashboard.handleNote")}" aria-label="${t("dashboard.handleNote")}" maxlength="300"><button class="btn dark" type="submit">${t("dashboard.handle")}</button></form>` : ""}</div>`;
@@ -477,14 +492,31 @@ ${admin ? `<form method="post" action="/admin/handle" class="handle"><input type
   const toBuy = open.filter((r) => r.kind === "out" || r.kind === "low");
 
   // Supplies to buy live on the shopping list; the dashboard links there so machine problems stay on top.
+  // Everything inside #live is swapped in place by liveScript() every minute (signed out only).
   const body = `${url.searchParams.get("ok") ? `<div class="banner ok">${t("dashboard.handledBanner")}</div>` : ""}<h1>${t("dashboard.heading")}</h1>
-<p class="muted">${open.length ? t("dashboard.open", { count: open.length }) : t("dashboard.none")}${admin ? "" : ` ${t("dashboard.refresh")}`}</p>
-${groups.map(([title, rs]) => `<h2>${title}</h2>${rs.map(card).join("")}`).join("")}
+<div id="live">
+<h2>${t("dashboard.reportsHeading")}</h2>
+<p class="muted">${open.length ? t("dashboard.open", { count: open.length }) : t("dashboard.none")}${admin ? "" : ` <span class="live-note" hidden>${t("dashboard.refresh")}</span>`}</p>
+${groups.map(([title, rs]) => `<h3 class="group">${title}</h3>${rs.map(card).join("")}`).join("")}
+<h2>${t("dashboard.toBuyHeading")}</h2>
 ${toBuy.length ? `<a class="btn dark" href="/list">${t("dashboard.toBuy", { count: toBuy.length })}</a>` : `<p>${t("list.empty")}</p>`}
-<details><summary>${t("dashboard.history", { count: handled.length })}</summary>
+<details id="history"><summary>${t("dashboard.history", { count: handled.length })}</summary>
 ${handled.map((r) => `<div class="card"><h3>${esc(itemLabel(r.item_name, r.variant))} <span class="chip ok">${r.item_kind === "supply" ? t("dashboard.bought") : t("dashboard.handled")}</span></h3><div class="meta">${esc(KIND_LABEL[r.kind])} · ${t("dashboard.handledWhen", { when: ago(r.handled_at) })}${admin && r.handled_by ? ` ${t("dashboard.by", { name: r.handled_by })}` : ""}</div>${r.handled_note ? `<pre>${esc(r.handled_note)}</pre>` : ""}</div>`).join("") || `<p>${t("dashboard.historyNone")}</p>`}
-</details>`;
-  return page(tPlain("dashboard.title"), body, { refresh: admin ? 0 : 60 });
+</details>
+</div>`;
+  // Admins type notes into the cards, so their dashboard doesn't update by itself.
+  return page(tPlain("dashboard.title"), body, { nav: "/dashboard", script: admin ? "" : liveScript() });
+}
+
+// Every minute while the tab is showing, fetch the dashboard and swap #live in place,
+// keeping which <details> are open and where the page is scrolled. Without JS the page is plain.
+function liveScript() {
+  // l: the #live box, t: last load, w: loading now. One-letter names keep the English guard quiet.
+  return `(function(){var l=document.getElementById('live');if(!l||!window.fetch)return;var t=performance.now(),w=false,s=function(){l.querySelectorAll('.live-note').forEach(function(n){n.hidden=false})},
+g=function(){if(w||document.hidden)return;w=true;fetch(location.href,{cache:'no-store',credentials:'same-origin'}).then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(h){var d=document.implementation.createHTMLDocument('');d.documentElement.innerHTML=h;var f=d.getElementById('live');if(!f)return;var o={};l.querySelectorAll('details[id]').forEach(function(x){o[x.id]=x.open});var y=window.scrollY;l.innerHTML=f.innerHTML;l.querySelectorAll('details[id]').forEach(function(x){if(o.hasOwnProperty(x.id))x.open=o[x.id]});s();window.scrollTo(0,y)}).catch(function(){}).then(function(){w=false;t=performance.now()})},
+due=function(){return(performance.now()-t>=60000)};
+s();setInterval(function(){if(due())g()},5000);
+document.addEventListener('visibilitychange',function(){if(!document.hidden&&due())g()})})()`;
 }
 
 function nyDate(iso) {
@@ -522,7 +554,7 @@ async function shoppingList(request, env, url) {
   const body = `${done > 0 ? `<div class="banner ok">${t("list.done", { count: done })}</div>` : ""}<h1>${t("list.heading")}</h1>
 <p class="muted">${rows.length ? t("list.count", { count: rows.length }) : t("list.empty")}</p>
 ${list}`;
-  return page(tPlain("list.title"), body, { script });
+  return page(tPlain("list.title"), body, { script, nav: "/list" });
 }
 
 async function qrSheet(env, url) {
