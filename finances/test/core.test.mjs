@@ -8,7 +8,7 @@ import { applyImport, classifySheetRow, normDate, signedCents, processStaged } f
 import { loadData, duesFor, compareFor, duesStatus, landlordFor, depositsFor, defaultPeriod } from "../src/views.js";
 
 const SCHEMA = fileURLToPath(new URL("../schema.sql", import.meta.url));
-const BASE = "https://finances.bkindustrial.art";
+const BASE = "https://shop.bkindustrial.art/finances";
 
 function mkCtx() {
   const p = [];
@@ -254,9 +254,9 @@ test("sign-in: links, unknown addresses, rate limit, one-time tokens", async () 
   const t = env.__sent[0].text.match(/verify\?t=([a-f0-9]{64})/)[1];
   assert.match(await (await call(env, `/verify?t=${t}`)).text(), /<button class="btn primary" type="submit">Sign in/);
   const ok = await call(env, "/verify", { method: "POST", form: { t } });
-  assert.equal(ok.headers.get("location"), "/");
+  assert.equal(ok.headers.get("location"), "/finances/");
   const again = await call(env, "/verify", { method: "POST", form: { t } });
-  assert.equal(again.headers.get("location"), "/login?e=1");
+  assert.equal(again.headers.get("location"), "/finances/login?e=1");
   // rate limit: at most 3 outstanding per 15 minutes
   for (let i = 0; i < 4; i++) await call(env, "/login", { method: "POST", form: { email: "a@example.com" } });
   assert.equal(env.__sent.length, 1 + 3);
@@ -275,7 +275,7 @@ test("members see only their own pages; admin pages and others' data are off lim
   for (const p of ["/", "/dues", "/ledger", "/ledger/1", "/members", "/members/2", "/compare", "/import", "/admin", "/deposits", "/landlord", "/expenses", "/invoices", "/invoices/2026-11"]) {
     const res = await call(env, p, { cookie });
     assert.equal(res.status, 303, p);
-    assert.equal(res.headers.get("location"), "/me", p);
+    assert.equal(res.headers.get("location"), "/finances/me", p);
   }
   for (const [p, form] of [["/ledger/new", { date: "2026-11-01", kind: "dues", amount: "9.99" }], ["/admin/add", { email: "x@example.com" }], ["/members/2", { name: "Hacked", dues: "1" }], ["/import", { payload: "{}" }]]) {
     const res = await call(env, p, { method: "POST", form, cookie });
@@ -382,7 +382,7 @@ test("import page, staged imports via the scheduled handler, admin list", async 
   await call(env, "/admin/add", { method: "POST", cookie, form: { email: "Second@Example.com" } });
   assert.ok(await env.DB.prepare("SELECT email FROM admin_emails WHERE email = 'second@example.com'").first());
   const self = await call(env, "/admin/remove", { method: "POST", cookie, form: { email: "admin@example.com" } });
-  assert.equal(self.headers.get("location"), "/admin?m=self");
+  assert.equal(self.headers.get("location"), "/finances/admin?m=self");
   assert.ok(await env.DB.prepare("SELECT email FROM admin_emails WHERE email = 'admin@example.com'").first());
   await call(env, "/admin/remove", { method: "POST", cookie, form: { email: "second@example.com" } });
   assert.equal(await env.DB.prepare("SELECT email FROM admin_emails WHERE email = 'second@example.com'").first(), null);
@@ -422,4 +422,31 @@ test("sign-in mail: sent from the mail. subdomain; a refused send shows on /admi
   assert.match(admin, /E_RECIPIENT_PLAN_RESTRICTED/);
   const home = await (await call(env, "/", { cookie })).text();
   assert.match(home, /Emails not sent/);
+});
+
+test("under the shop's address: links get /finances, old address forwards, cookie stays on /finances", async () => {
+  const { env } = await setup();
+  const cookie = await signIn(env, "admin@example.com");
+  const html = await (await call(env, "/", { cookie })).text();
+  assert.match(html, /href="\/finances\/dues/);
+  assert.doesNotMatch(html, /href="\/(?!finances\/|\/)/, "no in-app link without the prefix");
+  assert.match(html, /href="https:\/\/bkindustrial\.art\/images\/favicon\.png"/, "outside links untouched");
+  // sign-in link in the mail points under the shop's address
+  await call(env, "/login", { method: "POST", form: { email: "a@example.com" } });
+  assert.match(env.__sent[env.__sent.length - 1].text, /https:\/\/shop\.bkindustrial\.art\/finances\/verify\?t=/);
+  // the cookie is scoped to /finances
+  await call(env, "/login", { method: "POST", form: { email: "admin@example.com" } });
+  const t = env.__sent[env.__sent.length - 1].text.match(/verify\?t=([a-f0-9]{64})/)[1];
+  const v = await call(env, "/verify", { method: "POST", form: { t } });
+  assert.match(v.headers.get("set-cookie"), /Path=\/finances;/);
+  // old address forwards with path and query; POST keeps its method
+  const worker = (await import("../src/index.js")).default;
+  const old = await worker.fetch(new Request("https://finances.bkindustrial.art/verify?t=abc"), env, { waitUntil() {} });
+  assert.equal(old.status, 301);
+  assert.equal(old.headers.get("location"), "https://shop.bkindustrial.art/finances/verify?t=abc");
+  const oldPost = await worker.fetch(new Request("https://finances.bkindustrial.art/login", { method: "POST" }), env, { waitUntil() {} });
+  assert.equal(oldPost.status, 308);
+  // anything else on the shop's address is not ours
+  const other = await worker.fetch(new Request("https://shop.bkindustrial.art/financesx"), env, { waitUntil() {} });
+  assert.equal(other.status, 404);
 });

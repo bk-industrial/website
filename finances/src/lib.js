@@ -1,7 +1,12 @@
 // Shared helpers for BKIA Finances. Both src/index.js and the expenses/invoices modules use these.
 // Privacy: never console.log member names, emails, amounts or payloads. Log only counts and error classes.
 
-export const BASE = "https://finances.bkindustrial.art";
+// The dashboard lives under the shop's address (Gabe, Dec 25 2026: "Maybe we put it under the shop domain").
+// A Workers route sends shop.bkindustrial.art/finances* here; the old finances.bkindustrial.art forwards.
+export const PREFIX = "/finances";
+export const HOST = "shop.bkindustrial.art";
+export const OLD_HOST = "finances.bkindustrial.art";
+export const BASE = `https://${HOST}${PREFIX}`;
 // Sent through Cloudflare Email Sending from the mail. subdomain (onboarded Dec 2026), so it reaches any member,
 // not only verified addresses. The root domain is left alone: it also sends through MailerLite.
 export const FROM = "finances@mail.bkindustrial.art";

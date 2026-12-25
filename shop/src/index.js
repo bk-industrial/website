@@ -242,7 +242,7 @@ ${opts.refresh ? `<meta http-equiv="refresh" content="${opts.refresh}">` : ""}
 <link rel="icon" href="https://bkindustrial.art/images/favicon.png">
 <style>${CSS}</style></head><body>
 <header class="top"><div class="wrap"><a class="brand" href="/"><span class="mark">BIA</span><span><b>BKIA Shop</b><small>Brooklyn Industrial Arts</small></span></a>
-<nav><a href="/">Report</a><a href="/dashboard">Dashboard</a></nav></div></header>
+<nav><a href="/">Report</a><a href="/dashboard">Dashboard</a><a href="/finances">Finances</a></nav></div></header>
 <main class="wrap">${body}</main>
 <footer class="bottom"><div class="wrap"><a href="https://bkindustrial.art">bkindustrial.art</a> · <a href="/qr">QR labels</a> · <a href="/admin">Admin</a></div></footer>
 ${opts.script ? `<script>${opts.script}</script>` : ""}
