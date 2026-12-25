@@ -21,7 +21,8 @@ export const DEFAULT_RULES = Object.freeze({
   subject: "BKIA Invoice {month}",
   to: "",
   pay_to: "",
-  ledger_link: "",
+  ledger_link: "",            // link text for the shared sheet, e.g. "Shop Cost"
+  ledger_url: "",             // https address of the shared sheet (HTML email only)
   greeting: "Hi All,",
   due_day: 1,
   signature: "Thanks,\nThe BKIA Board",
@@ -41,6 +42,7 @@ const RULE_TYPES = {
   to: (v) => typeof v === "string" && v.length <= 300,
   pay_to: (v) => typeof v === "string" && v.length <= 300,
   ledger_link: (v) => typeof v === "string" && v.length <= 500,
+  ledger_url: (v) => typeof v === "string" && v.length <= 500 && (v === "" || /^https:\/\/[^\s"'<>]+$/.test(v)),
   greeting: (v) => typeof v === "string" && v.length <= 200,
   due_day: (v) => Number.isInteger(v) && v >= 1 && v <= 28,
   signature: (v) => typeof v === "string" && v.length <= 500,
@@ -104,7 +106,8 @@ export async function computeInvoice(env, period) {
     else { charge = rules.baseline_cents; source = "baseline"; }
     const mine = led.filter((l) => l.member_id === m.id);
     const creditItems = mine.filter((l) => l.kind === "expense").map((l) => ({ ledger_id: l.id, expense_id: l.expense_id, cents: l.cents, vendor: l.counterparty || "" }));
-    const credits = sumBy(creditItems) - sumBy(mine.filter((l) => l.kind === "reimbursement"));
+    const received = sumBy(mine.filter((l) => l.kind === "reimbursement"));
+    const credits = sumBy(creditItems) - received;
     const offRows = mine.filter((l) => l.kind === "dues_offset");
     const rule = rules.offsets.find((o) => o.member_id === m.id);
     const offsets = offRows.length ? sumBy(offRows) : rule ? rule.cents : 0;
@@ -127,6 +130,8 @@ export async function computeInvoice(env, period) {
       member_id: m.id, name: m.short || m.name, type: m.type, status: m.status, pays_by: m.pays_by, source,
       charge_cents: charge, credits_cents: credits, credit_items: creditItems, offsets_cents: offsets, offset_label: offsets ? offsetLabel : "",
       paid_cents: paid, carry_cents: carry, due_cents: due, explain: parts.join(" "),
+      expense_cents: sumBy(creditItems), received_cents: received, weight_sqft: weight(m),
+      split_cents: isPaused(m) ? 0 : Math.round(splitTotal * share(m)),
     });
   }
 
@@ -139,18 +144,15 @@ export async function computeInvoice(env, period) {
     landlord_lines: lines, charges_total_cents: charges, due_total_cents: sumBy(out, (l) => Math.max(0, l.due_cents)),
     fund_covers_cents: rules.mode === "baseline" ? Math.max(0, rent - charges) : 0,
     flex: { intake_cents: flexIntake, count: flexIntake / rules.flex_rate_cents },
-    members: out, rules_used: rules, computed_at: nowIso(),
+    members: out, rules_used: rules, total_area_sqft: rules.total_area_sqft, computed_at: nowIso(),
   };
   const subject = rules.subject.replace(/\{month\}/g, periodLabel(period));
-  return { period, subject, body: buildBody(rules, data, existing?.note || ""), to: rules.to, lines: data };
+  const note = existing?.note || "";
+  return { period, subject, body: buildBody(rules, data, note), html: buildHtml(rules, data, note), to: rules.to, lines: data };
 }
 
-export function buildBody(rules, d, adminNote = "") {
-  const month = periodLabel(d.period);
-  const monthName = month.split(" ")[0];
-  const L = [rules.greeting, ""];
-  L.push(`See below for this month's shop invoice.${rules.ledger_link ? ` You can always look at the ledger directly: ${rules.ledger_link}.` : ""}`);
-  L.push(`Please send your payment${rules.pay_to ? ` to ${rules.pay_to}` : " by Zelle"}. Your amount is next to your name. Please pay by ${monthName} ${ordinal(rules.due_day)}.`, "");
+// The bullet notes, shared by the text and HTML versions.
+function buildNotes(rules, d, adminNote) {
   const notes = [];
   if (d.electricity_cents > 0) {
     let n = `Electricity was ${money(d.electricity_cents)} this month`;
@@ -176,6 +178,16 @@ export function buildBody(rules, d, adminNote = "") {
   notes.push(withCredits.length ? `I received receipts from ${listJoin(withCredits)} this month; they're credited below.` : "No receipts were submitted this month.");
   if (d.flex.intake_cents > 0) notes.push(`We have ${halfCount(d.flex.count)} flex members that pay ${money(d.flex.intake_cents)} each month.`);
   for (const n of [...rules.extra_notes, ...String(adminNote || "").split(/\r?\n/)]) if (n.trim()) notes.push(n.trim());
+  return notes;
+}
+
+export function buildBody(rules, d, adminNote = "") {
+  const month = periodLabel(d.period);
+  const monthName = month.split(" ")[0];
+  const L = [rules.greeting, ""];
+  L.push(`See below for this month's shop invoice.${rules.ledger_link ? ` You can always look at the ledger directly: ${rules.ledger_link}.` : ""}`);
+  L.push(`Please send your payment${rules.pay_to ? ` to ${rules.pay_to}` : " by Zelle"}. Your amount is next to your name. Please pay by ${monthName} ${ordinal(rules.due_day)}.`, "");
+  const notes = buildNotes(rules, d, adminNote);
   L.push("Notes for this month:", "");
   for (const n of notes) L.push(`  - ${n}`);
   L.push("", `What each member owes for ${month}:`, "");
@@ -191,15 +203,52 @@ export function buildBody(rules, d, adminNote = "") {
   return L.join("\n");
 }
 
+// HTML version in the layout Jesse used for the board's invoices (Jun 2025 - Aug 2026): intro with the sheet
+// link, notes as bullets, then the split table with members as columns and "Owed" in bold on the last line.
+// Inline styles only, so Gmail keeps them. Amounts are shown the sheet's way: what a member owes is negative.
+export function buildHtml(rules, d, adminNote = "") {
+  const month = periodLabel(d.period);
+  const monthName = month.split(" ")[0];
+  const signed = (c) => (c < 0 ? `-${money(-c)}` : money(c));
+  const cell = "overflow:hidden;padding:2px 3px;vertical-align:bottom;border:1px solid rgb(204,204,204)";
+  const num = `${cell};text-align:right`;
+  const td = (v, style = num) => `<td style="${style}">${v}</td>`;
+  const area = d.total_area_sqft || rules.total_area_sqft;
+  const M = d.members || [];
+  const row = (label, f, style = num) => `<tr style="height:21px">${td(esc(label), cell)}${M.map((m) => td(f(m), style)).join("")}</tr>`;
+  const pay = esc(rules.pay_to || "Zelle").replace(/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g, (e) => `<b><a href="mailto:${e}">${e}</a></b>`);
+  const link = rules.ledger_url ? `<a href="${esc(rules.ledger_url)}">${esc(rules.ledger_link || "Shop Cost")}</a>` : esc(rules.ledger_link || "");
+  const H = [];
+  H.push(`<div dir="ltr">${esc(rules.greeting)}`);
+  H.push(`<div><br></div><div>See the table below for this month's shop invoice.${link ? ` You may always take a look at the ledger directly: ${link}.` : ""} Please send the payment to ${pay}. Your payment is on the last line <b>in bold</b>. Please pay by ${monthName} ${ordinal(rules.due_day)}.</div>`);
+  H.push(`<div><br></div><div>Notes for this month:</div><div><ul>${buildNotes(rules, d, adminNote).map((n) => `<li style="margin-left:15px">${esc(n)}</li>`).join("")}</ul></div>`);
+  H.push(`<div>Split Table:</div><div><table cellspacing="0" cellpadding="0" dir="ltr" border="1" style="table-layout:fixed;font-size:10pt;font-family:Arial;border-collapse:collapse;border-style:none"><tbody>`);
+  H.push(`<tr style="height:21px">${td("", cell)}${M.map((m) => td(esc(m.name), `${cell};font-weight:bold`)).join("")}</tr>`);
+  H.push(row("Personal Space (sq ft)", (m) => esc(String(m.weight_sqft ?? rules.default_weight_sqft)), `${num};color:rgb(74,134,232)`));
+  H.push(row("Paid", (m) => money((m.expense_cents ?? Math.max(0, m.credits_cents)) + m.offsets_cents)));
+  H.push(row("Received", (m) => money(m.received_cents ?? Math.max(0, -m.credits_cents))));
+  H.push(row("Personal %", (m) => `${(((m.weight_sqft ?? rules.default_weight_sqft) / area) * 100).toFixed(2)}%`));
+  if (M.some((m) => m.paid_cents)) H.push(row("Already paid", (m) => money(m.paid_cents)));
+  if (M.some((m) => m.carry_cents)) H.push(row("Earlier months", (m) => signed(-m.carry_cents)));
+  H.push(row(d.mode === "split" ? "Share of rent" : "Baseline Payment", (m) => signed(-m.charge_cents), `${num};color:rgb(60,120,216)`));
+  H.push(row("Split (of 'All' Costs)", (m) => signed(-(m.split_cents ?? 0))));
+  H.push(row("Owed", (m) => signed(-m.due_cents), `${num};font-weight:bold`));
+  H.push(`</tbody></table></div>`);
+  H.push(`<div><br></div><div>If you have any questions, please feel free to reach out to me directly via text or email!</div><div><br></div>`);
+  H.push(String(rules.signature || "").split(/\r?\n/).map((l) => `<div>${esc(l)}</div>`).join(""));
+  H.push(`</div>`);
+  return H.join("\n");
+}
+
 // Compute and store. Rows marked drafted/sent are kept unless force (the admin's Recompute).
 export async function storeInvoice(env, period, { force = false } = {}) {
   const ex = await env.DB.prepare("SELECT status FROM member_invoices WHERE period = ?").bind(period).first();
   if (ex && ex.status !== "computed" && !force) return { period, skipped: true };
   const inv = await computeInvoice(env, period);
   if (ex && ex.status !== "computed") inv.lines.recomputed_after = ex.status;
-  await env.DB.prepare(`INSERT INTO member_invoices (period, subject, body, lines_json, computed_at, status) VALUES (?, ?, ?, ?, ?, 'computed')
-      ON CONFLICT(period) DO UPDATE SET subject = excluded.subject, body = excluded.body, lines_json = excluded.lines_json, computed_at = excluded.computed_at`)
-    .bind(period, inv.subject, inv.body, JSON.stringify(inv.lines), inv.lines.computed_at).run();
+  await env.DB.prepare(`INSERT INTO member_invoices (period, subject, body, html_body, lines_json, computed_at, status) VALUES (?, ?, ?, ?, ?, ?, 'computed')
+      ON CONFLICT(period) DO UPDATE SET subject = excluded.subject, body = excluded.body, html_body = excluded.html_body, lines_json = excluded.lines_json, computed_at = excluded.computed_at`)
+    .bind(period, inv.subject, inv.body, inv.html, JSON.stringify(inv.lines), inv.lines.computed_at).run();
   return { period, skipped: false };
 }
 
@@ -268,6 +317,8 @@ async function detailPage(env, user, period) {
 <h2>Expense credits used</h2>${credTbl}
 <h2>Email</h2>
 <p><b>To:</b> ${esc(d.rules_used?.to || "(set the list address on Invoice rules)")}<br><b>Subject:</b> ${esc(row.subject)}</p>
+${row.html_body ? `<p class="muted">As it will look in Gmail (the routine puts this in the draft):</p><div id="invhtml" style="background:#fff;color:#000;padding:1rem;overflow-x:auto;border:1px solid #ccc">${row.html_body}</div>
+<p class="muted">Plain-text version:</p>` : `<p class="muted">Plain text only (computed before the table version, or kept as drafted):</p>`}
 <pre class="inv" id="inv">${esc(row.body)}</pre>
 <button class="btn small" type="button" onclick="navigator.clipboard.writeText(document.getElementById('inv').innerText).then(()=>{this.textContent='Copied'})">Copy</button>
 <a class="btn small" href="/invoices/${period}.json">JSON</a>
@@ -295,7 +346,7 @@ function rulesPage(user, rules, stored, err = "", draft = null) {
 <li><b>member_types</b>: member types that get a line. Flex members pay a flat fee into the BKIA Fund and only show in the notes (flex_types, flex_rate_cents).</li>
 <li><b>carry_balance</b>: fold earlier months' balance into this invoice ("both", "credit_only" or "none"). Members whose pays_by is in carry_skip_pays_by are never carried.</li>
 <li><b>offsets</b>: recurring things a member pays for the shop, e.g. [{"member_id": 12, "cents": 8099, "label": "internet"}]. A dues_offset ledger row for the month replaces the rule.</li>
-<li><b>subject</b> ({month} becomes the month name), <b>to</b>, <b>pay_to</b>, <b>ledger_link</b>, <b>greeting</b>, <b>due_day</b>, <b>signature</b>, <b>extra_notes</b>: the email text.</li></ul>`, user);
+<li><b>subject</b> ({month} becomes the month name), <b>to</b>, <b>pay_to</b>, <b>ledger_link</b> (link text) and <b>ledger_url</b> (the sheet's https address), <b>greeting</b>, <b>due_day</b>, <b>signature</b>, <b>extra_notes</b>: the email text.</li></ul>`, user);
 }
 
 // Routes: /invoices, /invoices/rules, /invoices/compute, /invoices/YYYY-MM[.json], /invoices/YYYY-MM/(recompute|status|note)
@@ -330,7 +381,7 @@ export async function invoicesRoute(request, env, ctx, user, url) {
     const h = { "content-type": "application/json; charset=utf-8", "cache-control": "private, no-store" };
     if (!row) return new Response(JSON.stringify({ error: "not computed" }), { status: 404, headers: h });
     const d = loadLines(row);
-    return new Response(JSON.stringify({ period: row.period, status: row.status, subject: row.subject, body: row.body, to: d.rules_used?.to || "", computed_at: row.computed_at, drafted_at: row.drafted_at, lines: d.members }), { headers: h });
+    return new Response(JSON.stringify({ period: row.period, status: row.status, subject: row.subject, body: row.body, html_body: row.html_body || null, to: d.rules_used?.to || "", computed_at: row.computed_at, drafted_at: row.drafted_at, lines: d.members }), { headers: h });
   }
   m = /^\/invoices\/(\d{4}-\d{2})$/.exec(path);
   if (m && method === "GET" && validPeriod(m[1])) return detailPage(env, user, m[1]);

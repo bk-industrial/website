@@ -90,6 +90,7 @@ CREATE TABLE IF NOT EXISTS member_invoices (
   period TEXT PRIMARY KEY,
   subject TEXT NOT NULL,
   body TEXT NOT NULL,         -- plain text, ready to paste into an email
+  html_body TEXT,             -- the same email as HTML with the split table (added Dec 2026; ALTER TABLE on existing DBs)
   lines_json TEXT NOT NULL,   -- per-member breakdown
   computed_at TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'computed' CHECK (status IN ('computed','drafted','sent')),
