@@ -86,6 +86,15 @@ CREATE TABLE IF NOT EXISTS expense_files (
 );
 
 -- Monthly member invoices ("like Jesse's"), computed when the landlord's invoices for a period are in.
+-- Mail that Cloudflare refused (sign-in links). Shown to admins on /admin.
+CREATE TABLE IF NOT EXISTS mail_failures (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  to_addr TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  code TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS member_invoices (
   period TEXT PRIMARY KEY,
   subject TEXT NOT NULL,

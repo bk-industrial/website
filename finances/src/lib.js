@@ -2,7 +2,9 @@
 // Privacy: never console.log member names, emails, amounts or payloads. Log only counts and error classes.
 
 export const BASE = "https://finances.bkindustrial.art";
-export const FROM = "finances@bkindustrial.art";
+// Sent through Cloudflare Email Sending from the mail. subdomain (onboarded Dec 2026), so it reaches any member,
+// not only verified addresses. The root domain is left alone: it also sends through MailerLite.
+export const FROM = "finances@mail.bkindustrial.art";
 export const SESSION_COOKIE = "bkia_fin_session";
 
 export function esc(s) {
@@ -104,41 +106,18 @@ export async function memberByEmail(env, email) {
   return rows.find((r) => [r.email, ...(r.emails_extra || "").split("\n")].map((x) => String(x || "").trim().toLowerCase()).includes(e)) || null;
 }
 
-let _EmailMessage = null;
-async function emailMessageClass(env) {
-  if (env.__EmailMessage) return env.__EmailMessage; // tests
-  if (!_EmailMessage) _EmailMessage = (await import("cloudflare:email")).EmailMessage;
-  return _EmailMessage;
-}
-function b64(s) {
-  const bytes = new TextEncoder().encode(s);
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin);
-}
-function mime(to, subject, body) {
-  const enc = b64(body).replace(/.{1,76}/g, (m) => m + "\r\n");
-  return [
-    `From: BKIA Finances <${FROM}>`,
-    `To: <${to}>`,
-    `Subject: =?UTF-8?B?${b64(subject)}?=`,
-    `Message-ID: <${crypto.randomUUID()}@bkindustrial.art>`,
-    `Date: ${new Date().toUTCString()}`,
-    "MIME-Version: 1.0",
-    'Content-Type: text/plain; charset="utf-8"',
-    "Content-Transfer-Encoding: base64",
-    "",
-    enc,
-  ].join("\r\n");
-}
-
+// -> true when Cloudflare accepted the mail. A failure is kept in mail_failures so admins see it on /admin;
+// the person who asked for the mail is never told (a stranger mustn't learn who is a member).
 export async function sendMail(env, to, subject, body) {
   try {
-    const EM = await emailMessageClass(env);
-    await env.MAILER.send(new EM(FROM, to, mime(to, subject, body)));
+    await env.MAILER.send({ from: { email: FROM, name: "BKIA Finances" }, to, subject, text: body });
     return true;
   } catch (e) {
-    console.log("send failed", e && e.name ? e.name : "error");
+    const code = String((e && (e.code || e.name)) || "error").slice(0, 60);
+    console.log("send failed", code);
+    try {
+      await env.DB.prepare("INSERT INTO mail_failures (at, to_addr, subject, code) VALUES (?, ?, ?, ?)").bind(new Date().toISOString(), String(to).slice(0, 200), String(subject).slice(0, 200), code).run();
+    } catch { /* table missing: nothing more to do */ }
     return false;
   }
 }
