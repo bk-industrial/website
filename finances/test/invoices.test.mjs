@@ -189,3 +189,28 @@ test("pages: list, detail with email text, json, status, note, rules; members ar
   assert.equal(r.headers.get("location"), "/me");
   assert.equal(await route(env, req("GET", "/invoices/nothing-here")), null);
 });
+
+test("HTML email: Jesse's layout with the split table, Owed in bold, stored for the routine", async () => {
+  const { env } = await setup({ carry_balance: "none", pay_to: "the treasurer via Zelle to pay@example.com", ledger_link: "Shop Cost", ledger_url: "https://example.com/sheet", signature: "Thanks,\nThe Board" });
+  const inv = await computeInvoice(env, P);
+  const h = inv.html;
+  assert.match(h, /See the table below for this month's shop invoice\. You may always take a look at the ledger directly: <a href="https:\/\/example\.com\/sheet">Shop Cost<\/a>\./);
+  assert.match(h, /<b><a href="mailto:pay@example\.com">pay@example\.com<\/a><\/b>/);
+  assert.match(h, /Your payment is on the last line <b>in bold<\/b>\. Please pay by January 1st\./);
+  assert.match(h, /<li style="margin-left:15px">Heat was \$200\.00 this month\./);
+  for (const r of ["Personal Space (sq ft)", "Paid", "Received", "Personal %", "Baseline Payment", "Split (of &#39;All&#39; Costs)", "Owed"]) assert.ok(h.includes(`>${r}</td>`), r);
+  assert.ok(h.indexOf(">Alpha<") < h.indexOf(">Bravo<"), "members are columns, in roster order");
+  assert.match(h, /font-weight:bold">-\$687\.67<\/td>/, "Alpha owes 687.67, bold and negative like the sheet");
+  assert.match(h, /font-weight:bold">-\$669\.01<\/td>/);
+  assert.match(h, />\$80\.99<\/td>/, "Bravo's internet shows as Paid");
+  assert.match(h, />2\.67%<\/td>/);
+  assert.match(h, /-\$750\.00<\/td>/);
+  assert.match(h, /<div>Thanks,<\/div><div>The Board<\/div>/);
+  assert.doesNotMatch(h, /Echo|Golf/);
+  const { validateRules: v } = await import("../src/invoices.js");
+  assert.ok(v({ ledger_url: "javascript:alert(1)" }).error, "only https sheet links");
+  await storeInvoice(env, P);
+  const row = await env.DB.prepare("SELECT html_body FROM member_invoices WHERE period = ?").bind(P).first();
+  assert.equal(row.html_body, inv.html, "stored as computed");
+  assert.match(row.html_body, /Split Table:/);
+});
