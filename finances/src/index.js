@@ -1,9 +1,9 @@
 // BKIA Finances: private dashboard that shadows the board's shared sheet with its own ledger, runs the expense
 // workflow and computes the monthly member invoice. Cloudflare Worker + D1 + KV (receipts) + send_email (sign-in).
-// Served at https://finances.bkindustrial.art. Everything except sign-in, /healthz and /robots.txt needs a session.
+// Served at https://shop.bkindustrial.art/finances (the old finances.bkindustrial.art forwards there). Everything except sign-in, /healthz and /robots.txt needs a session.
 // Privacy: never log names, emails, amounts or payloads — only counts and error class names.
 import {
-  BASE, SESSION_COOKIE, esc, money, toCents, nowIso, addMonths, periodLabel, validPeriod, sha256hex, randomToken, redirect,
+  BASE, PREFIX, OLD_HOST, SESSION_COOKIE, esc, money, toCents, nowIso, addMonths, periodLabel, validPeriod, sha256hex, randomToken, redirect,
   sameOrigin, form, currentUser, memberByEmail, sendMail, layout,
 } from "./lib.js";
 import { applyImport, processStaged, recomputeFor, validateLedgerRow, KINDS, ACCOUNTS, SOURCES, CONFIDENCE, LINES } from "./import.js";
@@ -20,12 +20,25 @@ const errName = (e) => (e && e.name ? e.name : "error");
 
 export default {
   async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    // Old address: forward, keeping the path and query (older sign-in links and bookmarks).
+    if (url.hostname === OLD_HOST) {
+      const to = `${BASE}${url.pathname}${url.search}`;
+      return new Response(null, { status: ["GET", "HEAD"].includes(request.method) ? 301 : 308, headers: { location: to } });
+    }
+    // Under the shop's address the app lives at /finances; inside, routes keep their own paths.
+    if (url.pathname !== PREFIX && !url.pathname.startsWith(PREFIX + "/")) return new Response("Not found", { status: 404 });
+    const inner = new URL(url);
+    inner.pathname = url.pathname.slice(PREFIX.length) || "/";
+    const req = new Request(inner.toString(), request);
+    let res;
     try {
-      return await route(request, env, ctx);
+      res = await route(req, env, ctx);
     } catch (e) {
       console.log("error", errName(e));
-      return layout("Something went wrong", `<h1>Something went wrong</h1><p>Please try again in a minute.</p><p><a href="/">Back</a></p>`, null, { status: 500 });
+      res = layout("Something went wrong", `<h1>Something went wrong</h1><p>Please try again in a minute.</p><p><a href="/">Back</a></p>`, null, { status: 500 });
     }
+    return mount(res);
   },
 
   async scheduled(event, env, ctx) {
@@ -47,6 +60,18 @@ export default {
     return handleExpenseEmail(message, env, ctx);
   },
 };
+
+// Put /finances in front of our own links, form targets and redirects. Pages are built here, so every
+// in-app link is a double-quoted attribute that starts with a single "/".
+export async function mount(res) {
+  const h = new Headers(res.headers);
+  const loc = h.get("location");
+  if (loc && loc.startsWith("/") && !loc.startsWith("//")) h.set("location", PREFIX + loc);
+  if (!(h.get("content-type") || "").includes("text/html")) return new Response(res.body, { status: res.status, headers: h });
+  const html = (await res.text()).replace(/(\s(?:href|action|src|formaction)=")\/(?!\/)/g, `$1${PREFIX}/`);
+  h.delete("content-length");
+  return new Response(html, { status: res.status, headers: h });
+}
 
 async function route(request, env, ctx) {
   const url = new URL(request.url);
@@ -160,13 +185,13 @@ async function verifyPost(request, env) {
   await env.DB.prepare("INSERT INTO sessions (token_hash, email, role, member_id, expires_at) VALUES (?,?,?,?,?)")
     .bind(await sha256hex(session), row.email, role, member ? member.id : null, Date.now() + maxAge * 1000).run();
   await env.DB.prepare("DELETE FROM login_tokens WHERE expires_at < ?").bind(Date.now()).run();
-  return redirect(role === "admin" ? "/" : "/me", { "set-cookie": `${SESSION_COOKIE}=${session}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax` });
+  return redirect(role === "admin" ? "/" : "/me", { "set-cookie": `${SESSION_COOKIE}=${session}; Path=${PREFIX}; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax` });
 }
 
 async function logout(request, env) {
   const m = (request.headers.get("cookie") || "").match(new RegExp(`${SESSION_COOKIE}=([a-f0-9]{64})`));
   if (m) await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256hex(m[1])).run();
-  return redirect("/login", { "set-cookie": `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax` });
+  return redirect("/login", { "set-cookie": `${SESSION_COOKIE}=; Path=${PREFIX}; Max-Age=0; HttpOnly; Secure; SameSite=Lax` });
 }
 
 // ---------- ledger ----------

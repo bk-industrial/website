@@ -3,7 +3,12 @@ name = "bkia-finances"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 workers_dev = false
-routes = [{ pattern = "finances.bkindustrial.art", custom_domain = true }]
+# Lives under the shop's address; a route beats the shop's custom domain for /finances*. The old address
+# stays attached and forwards to the new one.
+routes = [
+  { pattern = "shop.bkindustrial.art/finances*", zone_name = "bkindustrial.art" },
+  { pattern = "finances.bkindustrial.art", custom_domain = true },
+]
 
 [[d1_databases]]
 binding = "DB"

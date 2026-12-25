@@ -1,6 +1,6 @@
 # BKIA Finances
 
-https://finances.bkindustrial.art — private finances dashboard for Brooklyn Industrial Arts.
+https://shop.bkindustrial.art/finances (the old finances.bkindustrial.art forwards) — private finances dashboard for Brooklyn Industrial Arts.
 Everything is behind an emailed sign-in link. Admins see everything; members see only their own
 balance and expenses. No member data lives in this repo: it is all in D1.
 
@@ -23,7 +23,7 @@ Cloudflare Worker `bkia-finances` (`src/index.js`) on the custom domain:
 
 - **D1** `bkia-finances` (`schema.sql`)
 - **KV** `bkia-finances-receipts` for receipt files
-- **send_email** for sign-in links only, from `finances@bkindustrial.art`
+- **send_email** for sign-in links only, from `finances@mail.bkindustrial.art` (Cloudflare Email Sending subdomain)
 - **Email Routing** rule: `expenses@bkindustrial.art` → this worker's `email` handler
 - **Cron** every 15 minutes: applies `staged_imports`, recomputes member invoices
 
