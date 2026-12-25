@@ -47,3 +47,7 @@ To replace the live database: restore into a new database, check it, then point 
 at it and push. Receipts are in the backup namespace under the same keys as in `bkia-finances-receipts`.
 
 The tests load a backup into a fresh database and compare every row (`test/records.test.mjs`).
+
+Restores tried on a real copy:
+
+- Dec 25, 2026: that day's backup went into a new, temporary D1 database. All 13 tables matched the backup's row counts, and the ledger total matched the live database to the cent. The copy was deleted afterwards.
