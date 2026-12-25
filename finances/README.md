@@ -1,6 +1,6 @@
 # BKIA Finances
 
-https://shop.bkindustrial.art/finances (the old finances.bkindustrial.art forwards) — private finances dashboard for Brooklyn Industrial Arts.
+https://shop.bkindustrial.art/finances (the old finances.bkindustrial.art forwards): private finances dashboard for Brooklyn Industrial Arts.
 Everything is behind an emailed sign-in link. Admins see everything; members see only their own
 balance and expenses. No member data lives in this repo: it is all in D1.
 
@@ -16,6 +16,9 @@ see where the two agree before relying on either.
   approved automatically and credited against what they owe; everything else waits for an admin.
 - `/invoices` the monthly member invoice (rules editable on `/invoices/rules`). The worker never
   sends it: it is put in a draft for a person to send.
+
+The words on every page, the sign-in email and the invoice email's fixed sentences are in
+`src/text.json`. [TEXT.md](TEXT.md) says how to edit them by hand.
 
 ## How it runs
 
