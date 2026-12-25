@@ -3,7 +3,7 @@
 // Served at https://shop.bkindustrial.art/finances (the old finances.bkindustrial.art forwards there). Everything except sign-in, /healthz and /robots.txt needs a session.
 // Privacy: never log names, emails, amounts or payloads. Only counts and error class names.
 import {
-  BASE, PREFIX, OLD_HOST, SESSION_COOKIE, esc, money, toCents, nowIso, addMonths, periodLabel, validPeriod, sha256hex, randomToken, redirect,
+  BASE, PREFIX, OLD_HOST, nyTime, SESSION_COOKIE, esc, money, toCents, nowIso, addMonths, periodLabel, validPeriod, sha256hex, randomToken, redirect,
   sameOrigin, form, currentUser, memberByEmail, sendMail, layout, table,
 } from "./lib.js";
 import { t, plain, raw } from "./text.js";
@@ -502,14 +502,14 @@ async function adminPage(env, user, url) {
   const msgKey = { added: "admin.added", removed: "admin.removed", self: "admin.self", bad: "admin.bad_email", backup: "records.backup_done" }[url.searchParams.get("m")];
   let fails = [];
   try { fails = (await env.DB.prepare("SELECT at, to_addr, subject, code FROM mail_failures ORDER BY id DESC LIMIT 20").all()).results; } catch { fails = []; }
-  const failHtml = `<h2>${t("admin.mail_heading")}</h2>${fails.length ? `<p class="muted">${t("admin.mail_help")}</p>${table(`<tr><th>${t("admin.col_when")}</th><th>${t("admin.col_to")}</th><th>${t("admin.col_what")}</th><th>${t("admin.col_reason")}</th></tr>${fails.map((f) => `<tr><td>${t("admin.utc", { time: f.at.slice(0, 16).replace("T", " ") })}</td><td>${esc(f.to_addr)}</td><td>${esc(f.subject)}</td><td><code>${esc(f.code)}</code></td></tr>`).join("")}`)}` : `<p class="muted">${t("admin.mail_none")}</p>`}`;
+  const failHtml = `<h2>${t("admin.mail_heading")}</h2>${fails.length ? `<p class="muted">${t("admin.mail_help")}</p>${table(`<tr><th>${t("admin.col_when")}</th><th>${t("admin.col_to")}</th><th>${t("admin.col_what")}</th><th>${t("admin.col_reason")}</th></tr>${fails.map((f) => `<tr><td>${esc(nyTime(f.at))}</td><td>${esc(f.to_addr)}</td><td>${esc(f.subject)}</td><td><code>${esc(f.code)}</code></td></tr>`).join("")}`)}` : `<p class="muted">${t("admin.mail_none")}</p>`}`;
   const confirmRemove = esc(JSON.stringify(plain("admin.remove_confirm")));
   const row = (key, val) => `<tr><th>${t(key)}</th><td>${val}</td></tr>`;
   const body = `${msgKey ? `<div class="banner">${t(msgKey)}</div>` : ""}<h1>${t("admin.title")}</h1>
 <h2>${t("admin.admins")}</h2><p class="muted">${t("admin.admins_help")}</p>
 ${table(admins.map((a) => `<tr><td>${esc(a.email)}</td><td>${a.email === user.email ? badge(t("admin.you"), "info") : `<form method="post" action="/admin/remove" onsubmit="return confirm(${confirmRemove})"><input type="hidden" name="email" value="${esc(a.email)}"><button class="btn small" type="submit">${t("admin.remove")}</button></form>`}</td></tr>`).join(""))}
 <form method="post" action="/admin/add" class="inline"><label>${t("admin.add_label")}<br><input type="email" name="email" required></label><button class="btn small dark" type="submit">${t("admin.add")}</button></form>
-<h2>${t("admin.status")}</h2>${table(`${row("admin.sheet_taken", esc(s.get("sheet_synced_at") || plain("admin.never")))}${row("admin.last_run", esc(s.get("last_cron_at") || plain("admin.never")))}
+<h2>${t("admin.status")}</h2>${table(`${row("admin.sheet_taken", esc(s.get("sheet_synced_at") ? nyTime(s.get("sheet_synced_at")) : plain("admin.never")))}${row("admin.last_run", esc(s.get("last_cron_at") ? nyTime(s.get("last_cron_at")) : plain("admin.never")))}
 ${row("admin.counts", t("admin.counts_value", { members: counts.members, ledger: counts.ledger, sheet: counts.sheet }))}${row("admin.sessions", String(counts.sessions))}`)}
 ${failHtml}
 ${await recordsSection(env)}`;

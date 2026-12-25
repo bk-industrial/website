@@ -2,7 +2,7 @@
 // backups to their own KV namespace. A backup and the JSON download share one format, so either can be
 // restored into a fresh database (see docs/backups.md and tools/restore.mjs).
 // Privacy: everything here stays in D1, KV or the admin's own download. Logs carry counts only.
-import { esc, nowIso, nyDate, redirect, sameOrigin, form, layout, table, money, toCents } from "./lib.js";
+import { esc, nowIso, nyDate, nyTime, redirect, sameOrigin, form, layout, table, money, toCents } from "./lib.js";
 import { t, plain, tGroup } from "./text.js";
 
 export const FORMAT = "bkia-finances-backup";
@@ -276,7 +276,7 @@ async function historyPage(env, user, url) {
   const more = rows.length > 100;
   const shown = rows.slice(0, 100);
   const list = shown.length ? table(`<tr><th>${t("records.col_when")}</th><th>${t("records.col_who")}</th><th>${t("records.col_what")}</th><th>${t("records.col_item")}</th><th>${t("records.col_details")}</th></tr>${shown.map((r) =>
-    `<tr><td>${t("admin.utc", { time: r.at.slice(0, 16).replace("T", " ") })}</td><td>${esc(r.actor === "auto" ? plain("records.actor_auto") : r.actor === "system" ? plain("records.actor_system") : r.actor)}</td><td>${esc(actionLabel(r.action))}</td><td>${targetLink(r.target)}</td><td>${describe(r.detail)}</td></tr>`).join("")}`)
+    `<tr><td>${esc(nyTime(r.at))}</td><td>${esc(r.actor === "auto" ? plain("records.actor_auto") : r.actor === "system" ? plain("records.actor_system") : r.actor)}</td><td>${esc(actionLabel(r.action))}</td><td>${targetLink(r.target)}</td><td>${describe(r.detail)}</td></tr>`).join("")}`)
     : `<p class="muted">${t("records.history_empty")}</p>`;
   const q = (extra) => `/admin/history?${new URLSearchParams({ ...(target ? { target } : {}), ...extra })}`;
   const body = `<p class="back"><a href="/admin">${t("common.back_to", { page: plain("admin.title") })}</a></p>
@@ -293,8 +293,9 @@ export async function recordsSection(env) {
   if (env.BACKUPS) {
     try { snaps = (await listAll(env.BACKUPS, "snap/")).map((k) => k.name.slice(5, 15)).sort().reverse().slice(0, 7); } catch (e) { console.log("backup list failed", errName(e)); }
   }
-  const stale = !last || Date.now() - Date.parse(last) > 36 * 3600000;
-  const opts = TABLES.map((n) => `<option value="${n}">${esc(n)}</option>`).join("");
+  const stale = !!last && Date.now() - Date.parse(last) > 36 * 3600000;
+  const names = tGroup("records.tables");
+  const opts = TABLES.map((n) => `<option value="${n}">${esc(names[n] || n)}</option>`).join("");
   return `<h2>${t("records.heading")}</h2>
 <p><a class="btn dark" href="/admin/export.zip">${t("records.download_all")}</a></p>
 <p class="muted">${t("records.download_all_help")}</p>
@@ -302,7 +303,7 @@ export async function recordsSection(env) {
 <p><a href="/admin/history">${t("records.history_link")}</a></p>
 <h3>${t("records.backups")}</h3>
 ${stale ? `<div class="banner danger">${t("records.backup_stale")}</div>` : ""}
-<p class="muted">${last ? t("records.backup_last", { time: last.slice(0, 16).replace("T", " ") }) : t("records.backup_none")} ${t("records.backup_help")}</p>
+<p class="muted">${last ? t("records.backup_last", { time: nyTime(last) }) : t("records.backup_none")} ${t("records.backup_help")}</p>
 ${snaps.length ? `<ul>${snaps.map((d) => `<li><a href="/admin/backups/${d}.json">${esc(d)}</a></li>`).join("")}</ul>` : ""}
 <form method="post" action="/admin/backup"><button class="btn small" type="submit">${t("records.backup_now")}</button></form>`;
 }
