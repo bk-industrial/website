@@ -613,11 +613,11 @@ const fileLinks = (fs) => (fs || []).map((f) => `<a href="/files/${f.id}">${f.fi
 async function membersList(env) {
   return (await env.DB.prepare("SELECT id, name, short, status FROM members ORDER BY sort, name").all()).results;
 }
-function memberSelect(members, selected, name = "member_id") {
-  return `<select name="${name}" required><option value="">${t("upload.choose_member")}</option>${members.map((m) => `<option value="${m.id}"${m.id === selected ? " selected" : ""}>${m.status === "left" ? t("expenses.left_suffix", { name: m.name }) : esc(m.name)}</option>`).join("")}</select>`;
+function memberSelect(members, selected, name = "member_id", id = "") {
+  return `<select name="${name}"${id ? ` id="${id}"` : ""} required><option value="">${t("upload.choose_member")}</option>${members.map((m) => `<option value="${m.id}"${m.id === selected ? " selected" : ""}>${m.status === "left" ? t("expenses.left_suffix", { name: m.name }) : esc(m.name)}</option>`).join("")}</select>`;
 }
-function catSelect(sel, includeOther = true) {
-  return `<select name="category">${Object.entries(CATEGORIES).filter(([k]) => includeOther || k !== "other").map(([k, v]) => `<option value="${k}"${k === sel ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
+function catSelect(sel, includeOther = true, id = "") {
+  return `<select name="category"${id ? ` id="${id}"` : ""}>${Object.entries(CATEGORIES).filter(([k]) => includeOther || k !== "other").map(([k, v]) => `<option value="${k}"${k === sel ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
 }
 
 async function mePage(env, user, url) {
@@ -671,14 +671,14 @@ function uploadForm(user, { action, members = null, err = "", v = {}, back = "" 
   const U = (key) => t(`upload.${key}`);
   return `${err ? `<div class="banner danger">${esc(err)}</div>` : ""}
 <form method="post" action="${action}" enctype="multipart/form-data">${back ? `<input type="hidden" name="back" value="${esc(back)}">` : ""}
-${members ? `<label>${U("member")}</label>${memberSelect(members, Number(v.member_id) || null)}` : ""}
-<label>${U("amount")}</label><input type="text" name="amount" inputmode="decimal" required value="${esc(v.amount || "")}">
-<label>${U("date")}</label><input type="date" name="date" value="${esc(v.date || nyDate())}">
-<label>${U("vendor")}</label><input type="text" name="vendor" required maxlength="120" value="${esc(v.vendor || "")}">
-<label>${U("description")}</label><input type="text" name="description" required maxlength="300" value="${esc(v.description || "")}">
-<label>${U("category")}</label>${catSelect(v.category || "shop_project", !!members)}
-${members ? `<label>${U("period")}</label><input type="month" name="period" placeholder="${attr("upload.period_placeholder")}" value="${esc(v.period || "")}">` : ""}
-<label>${U("file")}</label><input class="vh" type="file" id="receipt" name="file" accept="application/pdf,image/*"><label class="btn pick" for="receipt">${U("pick")}</label><span id="receipt-name" class="muted" aria-live="polite"></span>
+${members ? `<label for="up-member">${U("member")}</label>${memberSelect(members, Number(v.member_id) || null, "member_id", "up-member")}` : ""}
+<label for="up-amount">${U("amount")}</label><input type="text" id="up-amount" name="amount" inputmode="decimal" required value="${esc(v.amount || "")}">
+<label for="up-date">${U("date")}</label><input type="date" id="up-date" name="date" value="${esc(v.date || nyDate())}">
+<label for="up-vendor">${U("vendor")}</label><input type="text" id="up-vendor" name="vendor" required maxlength="120" value="${esc(v.vendor || "")}">
+<label for="up-description">${U("description")}</label><input type="text" id="up-description" name="description" required maxlength="300" value="${esc(v.description || "")}">
+<label for="up-category">${U("category")}</label>${catSelect(v.category || "shop_project", !!members, "up-category")}
+${members ? `<label for="up-period">${U("period")}</label><input type="month" id="up-period" name="period" placeholder="${attr("upload.period_placeholder")}" value="${esc(v.period || "")}">` : ""}
+<label for="receipt">${U("file")}</label><input class="vh" type="file" id="receipt" name="file" accept="application/pdf,image/*"><label class="btn pick" for="receipt">${U("pick")}</label><span id="receipt-name" class="muted" aria-live="polite"></span>
 <button class="btn primary" type="submit">${U("submit")}</button></form>
 <script>(function(){var i=document.getElementById('receipt'),n=document.getElementById('receipt-name');if(i&&n)i.addEventListener('change',function(){n.textContent=i.files&&i.files[0]?i.files[0].name:''})})()</script>`;
 }
@@ -863,7 +863,8 @@ export async function expensePage(env, user, url) {
 <p>${P("intro")}</p>
 <form method="post" action="/login"><input type="hidden" name="next" value="expense"><label for="email">${t("signin.email_label")}</label><input type="email" id="email" name="email" required autocomplete="email"><button class="btn primary" type="submit">${t("signin.submit")}</button></form>
 <p class="muted">${P("or_email", { address: email })}</p>
-<p class="muted">${rule}</p>`, null);
+<p class="muted">${rule}</p>
+<p class="back"><a href="https://shop.bkindustrial.art/">${P("back_to_shop")}</a></p>`, null);
   }
   const okId = Number(url.searchParams.get("ok")) || null;
   let done = "";
@@ -879,7 +880,7 @@ export async function expensePage(env, user, url) {
   return layout(plain("expense_page.title"), `${done}<h1>${P(done ? "another" : "heading")}</h1>
 <p class="muted">${isAdmin ? P("admin_help") : rule}</p>
 ${form}
-<p class="muted">${P("or_email", { address: email })}</p>
+<p class="muted">${P(isAdmin ? "or_email_admin" : "or_email", { address: email })}</p>
 <p><a href="${isAdmin ? "/expenses" : "/me/expenses"}">${P(isAdmin ? "see_all" : "see_mine")}</a></p>`, user);
 }
 
