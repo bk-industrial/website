@@ -213,6 +213,9 @@ body.wide .wrap{width:min(100% - 2rem,72rem)}
 .scroll{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
 main{overflow-wrap:break-word}.tile b{overflow-wrap:anywhere}
 input[type=checkbox]{width:24px;height:24px;vertical-align:middle;accent-color:var(--signal)}
+.vh{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.btn.pick{display:inline-flex;width:auto;min-height:48px;margin:.3rem .6rem .3rem 0;padding:.5rem 1rem;font-size:1rem}
+.vh:focus-visible+.pick{outline:3px solid var(--signal);outline-offset:2px}
 label.check{display:flex;align-items:center;gap:.6rem;min-height:44px}label.check input{margin:0;flex:none}
 .decide{margin-top:.8rem}
 a.tile{display:block;color:inherit;text-decoration:none}a.tile:hover{outline:2px solid var(--signal)}

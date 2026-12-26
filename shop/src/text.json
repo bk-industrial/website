@@ -11,11 +11,12 @@
       "report": "Report",
       "list": "List",
       "dashboard": "Dashboard",
-      "finances": "Finances"
+      "expenses": "Expenses"
     },
     "footer": {
       "website": "bkindustrial.art",
       "qr": "QR labels",
+      "finances": "Finances",
       "admin": "Admin"
     }
   },
@@ -56,6 +57,7 @@
     "title": "Report a problem",
     "heading": "See something low or broken?",
     "intro": "Scan the QR code on it, or pick it here. The Shop Manager will be notified.",
+    "expense": "Bought something for the shop? Submit an expense",
     "search": "Search machines and supplies",
     "machines": "Machines",
     "supplies": "Supplies",

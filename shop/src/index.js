@@ -69,6 +69,8 @@ async function route(request, env, ctx) {
   if (path === "/" && method === "GET") return home(env, url);
   if (path === "/robots.txt") return new Response("User-agent: *\nDisallow: /admin\n", { headers: { "content-type": "text/plain" } });
   if (path === "/dashboard" && method === "GET") return dashboard(request, env, url);
+  // Submitting an expense lives in the finances app (it needs a member sign-in); these short addresses lead there.
+  if ((path === "/expense" || path === "/expenses") && method === "GET") return new Response(null, { status: 302, headers: { location: "/finances/expense" } });
   if (path === "/qr" && method === "GET") return qrSheet(env, url);
   if (path === "/list" && method === "GET") return shoppingList(request, env, url);
   if (path === "/admin" && method === "GET") return adminPage(request, env, url);
@@ -280,9 +282,9 @@ ${opts.noindex ? '<meta name="robots" content="noindex">' : ""}
 <link rel="icon" href="https://bkindustrial.art/images/favicon.png">
 <style>${CSS}</style></head><body>
 <header class="top"><div class="wrap"><a class="brand" href="/"><span class="mark">${t("site.mark")}</span><span><b>${t("site.name")}</b><small>${t("site.org")}</small></span></a>
-<nav>${navLink("/", t("site.nav.report"))}${navLink("/list", t("site.nav.list"))}${navLink("/dashboard", t("site.nav.dashboard"))}${navLink("/finances", t("site.nav.finances"))}</nav></div></header>
+<nav>${navLink("/", t("site.nav.report"))}${navLink("/list", t("site.nav.list"))}${navLink("/dashboard", t("site.nav.dashboard"))}${navLink("/expense", t("site.nav.expenses"))}</nav></div></header>
 <main class="wrap">${body}</main>
-<footer class="bottom"><div class="wrap"><a href="https://bkindustrial.art">${t("site.footer.website")}</a> · <a href="/qr">${t("site.footer.qr")}</a> · <a href="/admin">${t("site.footer.admin")}</a></div></footer>
+<footer class="bottom"><div class="wrap"><a href="https://bkindustrial.art">${t("site.footer.website")}</a> · <a href="/qr">${t("site.footer.qr")}</a> · <a href="/finances">${t("site.footer.finances")}</a> · <a href="/admin">${t("site.footer.admin")}</a></div></footer>
 ${opts.script ? `<script>${opts.script}</script>` : ""}
 </body></html>`;
   return new Response(html, { status: opts.status || 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...(opts.headers || {}) } });
@@ -312,6 +314,7 @@ async function home(env, url) {
   const supplies = items.filter((i) => i.kind === "supply");
   const body = `<h1>${t("home.heading")}</h1>
 <p>${t("home.intro")}</p>
+<a class="btn dark" href="/expense">${t("home.expense")}</a>
 <p class="tabs"><a href="#machines">${t("home.machines")}</a><a href="#supplies">${t("home.supplies")}</a></p>
 <input class="search" type="search" id="q" placeholder="${t("home.search")}" aria-label="${t("home.search")}" autocomplete="off">
 <h2 id="machines">${t("home.machines")}</h2><ul class="items">${machines.map(li).join("")}</ul>

@@ -13,6 +13,7 @@ import { recomputeInvoices } from "./invoices.js";
 export const RAW_CAP = 10 * 1024 * 1024;
 export const FILE_CAP = 8 * 1024 * 1024;
 export const MAX_FILES = 5;
+const EXPENSES_ADDRESS = "expenses@bkindustrial.art";
 const BODY_TEXT_CAP = 20000;
 export const CATEGORIES = tGroup("labels.category");
 const R = (key, vars) => plain(`expenses.reasons.${key}`, vars);
@@ -666,10 +667,10 @@ async function myExpenses(env, user, url) {
 ${table(`<tr><th>${t("my_expenses.col_date")}</th><th>${t("my_expenses.col_what")}</th><th class="n">${t("my_expenses.col_amount")}</th><th>${t("my_expenses.col_status")}</th><th>${t("my_expenses.col_receipt")}</th></tr>${list || `<tr><td colspan="5" class="muted">${t("my_expenses.empty")}</td></tr>`}`)}`, user);
 }
 
-function uploadForm(user, { action, members = null, err = "", v = {} } = {}) {
+function uploadForm(user, { action, members = null, err = "", v = {}, back = "" } = {}) {
   const U = (key) => t(`upload.${key}`);
   return `${err ? `<div class="banner danger">${esc(err)}</div>` : ""}
-<form method="post" action="${action}" enctype="multipart/form-data">
+<form method="post" action="${action}" enctype="multipart/form-data">${back ? `<input type="hidden" name="back" value="${esc(back)}">` : ""}
 ${members ? `<label>${U("member")}</label>${memberSelect(members, Number(v.member_id) || null)}` : ""}
 <label>${U("amount")}</label><input type="text" name="amount" inputmode="decimal" required value="${esc(v.amount || "")}">
 <label>${U("date")}</label><input type="date" name="date" value="${esc(v.date || nyDate())}">
@@ -677,8 +678,9 @@ ${members ? `<label>${U("member")}</label>${memberSelect(members, Number(v.membe
 <label>${U("description")}</label><input type="text" name="description" required maxlength="300" value="${esc(v.description || "")}">
 <label>${U("category")}</label>${catSelect(v.category || "shop_project", !!members)}
 ${members ? `<label>${U("period")}</label><input type="month" name="period" placeholder="${attr("upload.period_placeholder")}" value="${esc(v.period || "")}">` : ""}
-<label>${U("file")}</label><input type="file" name="file" accept="application/pdf,image/*"${members ? "" : " required"}>
-<button class="btn primary" type="submit">${U("submit")}</button></form>`;
+<label>${U("file")}</label><input class="vh" type="file" id="receipt" name="file" accept="application/pdf,image/*"><label class="btn pick" for="receipt">${U("pick")}</label><span id="receipt-name" class="muted" aria-live="polite"></span>
+<button class="btn primary" type="submit">${U("submit")}</button></form>
+<script>(function(){var i=document.getElementById('receipt'),n=document.getElementById('receipt-name');if(i&&n)i.addEventListener('change',function(){n.textContent=i.files&&i.files[0]?i.files[0].name:''})})()</script>`;
 }
 
 async function readUpload(request) {
@@ -720,7 +722,8 @@ async function submitUpload(request, env, user, asAdmin) {
     if (!err && o.period && !validPeriod(o.period)) err = E("period");
   }
   const titleKey = asAdmin ? "upload.record_title" : "upload.submit_title";
-  if (err) return layout(plain(titleKey), `<h1>${t(titleKey)}</h1>${uploadForm(user, { action: asAdmin ? "/expenses/new" : "/me/expenses", members, err, v: o })}`, user, { status: 400 });
+  const back = o.back === "expense" ? "expense" : "";
+  if (err) return layout(plain(titleKey), `<h1>${t(titleKey)}</h1>${uploadForm(user, { action: asAdmin ? "/expenses/new" : "/me/expenses", members, err, v: o, back })}`, user, { status: 400 });
   const guess = guessCategory(`${o.vendor}\n${o.description}`);
   const category = asAdmin ? cat : (cat === "other" ? "other" : cat);
   const r = await env.DB.prepare(`INSERT INTO expenses (member_id, submitted_via, from_email, sender_verified, subject, vendor, description, purchase_date, cents, category, status)
@@ -734,12 +737,12 @@ async function submitUpload(request, env, user, asAdmin) {
   }
   if (asAdmin) {
     await approveExpense(env, id, { by: user.email, period: o.period || undefined });
-    return redirect(`/expenses/${id}`);
+    return redirect(back ? `/expense?ok=${id}` : `/expenses/${id}`);
   }
   const d = await decide(env, { memberId, verified: true, cents, guessed: false, category, personal: guess.personal });
   await env.DB.prepare("UPDATE expenses SET review_reason = ? WHERE id = ?").bind(d.reason, id).run();
   if (d.status === "approved") await approveExpense(env, id, { by: "auto" });
-  return redirect("/me/expenses?ok=1");
+  return redirect(back ? `/expense?ok=${id}` : "/me/expenses?ok=1");
 }
 
 async function serveFile(env, user, id) {
@@ -846,6 +849,38 @@ async function adminDecision(request, env, user, id, action) {
     period: o.period || undefined, purchaseDate: parseLooseDate(o.date) || undefined, vendor: o.vendor ? o.vendor.slice(0, 120) : undefined,
   });
   return redirect(`/expenses/${id}`);
+}
+
+// /expense: the one page for submitting an expense, linked from the shop home. Signed out, it asks for an email and
+// sends a sign-in link that comes back here. Members upload their own; admins record one for any member.
+export async function expensePage(env, user, url) {
+  const P = (key, vars) => t(`expense_page.${key}`, vars);
+  const cfg = await autoApproveSettings(env);
+  const rule = cfg.on ? P("rule_auto", { amount: money(cfg.max) }) : P("rule_all");
+  const email = raw(`<a href="mailto:${EXPENSES_ADDRESS}">${EXPENSES_ADDRESS}</a>`);
+  if (!user) {
+    return layout(plain("expense_page.title"), `<h1>${P("heading")}</h1>
+<p>${P("intro")}</p>
+<form method="post" action="/login"><input type="hidden" name="next" value="expense"><label for="email">${t("signin.email_label")}</label><input type="email" id="email" name="email" required autocomplete="email"><button class="btn primary" type="submit">${t("signin.submit")}</button></form>
+<p class="muted">${P("or_email", { address: email })}</p>
+<p class="muted">${rule}</p>`, null);
+  }
+  const okId = Number(url.searchParams.get("ok")) || null;
+  let done = "";
+  if (okId) {
+    const e = await env.DB.prepare("SELECT id, status, member_id FROM expenses WHERE id = ?").bind(okId).first();
+    if (e && (user.role === "admin" || e.member_id === user.memberId)) {
+      done = `<div class="banner ok">${P(e.status === "approved" ? "thanks_credited" : "thanks_waiting")}</div>`;
+    }
+  }
+  const isAdmin = user.role === "admin";
+  const members = isAdmin ? await membersList(env) : null;
+  const form = uploadForm(user, { action: isAdmin ? "/expenses/new" : "/me/expenses", members, back: "expense" });
+  return layout(plain("expense_page.title"), `${done}<h1>${P(done ? "another" : "heading")}</h1>
+<p class="muted">${isAdmin ? P("admin_help") : rule}</p>
+${form}
+<p class="muted">${P("or_email", { address: email })}</p>
+<p><a href="${isAdmin ? "/expenses" : "/me/expenses"}">${P(isAdmin ? "see_all" : "see_mine")}</a></p>`, user);
 }
 
 // Routes: /me, /me/expenses, /me/expenses/new, /files/<id>, /expenses, /expenses/new, /expenses/<id>[/approve|reject|reopen]

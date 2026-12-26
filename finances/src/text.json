@@ -650,6 +650,7 @@
     "period": "Credit month (optional)",
     "period_placeholder": "YYYY-MM",
     "file": "Receipt (PDF or photo, 8 MB max)",
+    "pick": "Add the receipt",
     "submit": "Submit",
     "errors": {
       "amount": "Enter the amount, like 42.50.",
@@ -963,5 +964,20 @@
       "export_backup": "Downloaded a backup",
       "backup_manual": "Backed up by hand"
     }
+  },
+
+  "expense_page": {
+    "title": "Submit an expense",
+    "heading": "Bought something for the shop?",
+    "intro": "Enter the email you use with BKIA and we'll send you a link. It brings you right back here to add the receipt.",
+    "or_email": "You can also forward the receipt to {address} from that same email.",
+    "rule_auto": "Shop and operating costs up to {amount} come off your next invoice right away. Anything more waits for a board member to approve.",
+    "rule_all": "A board member looks at each one before it comes off your next invoice.",
+    "admin_help": "You're signed in as an admin, so you can record one for any member. It's approved as soon as you save it.",
+    "thanks_credited": "Thanks, that's in. It comes off your next invoice.",
+    "thanks_waiting": "Thanks, that's in. A board member will take a look before it comes off your invoice.",
+    "another": "Got another one?",
+    "see_mine": "See your expenses",
+    "see_all": "See all expenses"
   }
 }
