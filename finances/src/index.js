@@ -8,7 +8,7 @@ import {
 } from "./lib.js";
 import { t, plain, raw } from "./text.js";
 import { applyImport, processStaged, recomputeFor, validateLedgerRow, KINDS, ACCOUNTS, SOURCES, CONFIDENCE, LINES } from "./import.js";
-import { handleExpenseEmail, expensesRoute } from "./expenses.js";
+import { handleExpenseEmail, expensesRoute, expensePage } from "./expenses.js";
 import { invoicesRoute, recomputeInvoices } from "./invoices.js";
 import { audit, changes, recordsRoute, recordsSection, maybeBackup } from "./records.js";
 import {
@@ -91,6 +91,7 @@ async function route(request, env, ctx) {
   if (path === "/logout" && method === "POST") return logout(request, env);
 
   const user = await currentUser(request, env);
+  if (path === "/expense" && method === "GET") return expensePage(env, user, url);
   if (path === "/login") return user ? redirect(user.role === "admin" ? "/" : "/me") : loginPage(url);
   if (!user) return loginPage(url, 401);
 
@@ -160,7 +161,9 @@ function loginPage(url, status = 200) {
 async function loginPost(request, env, ctx) {
   const f = await form(request);
   const email = String(f.email || "").trim().toLowerCase();
-  const msg = layout(plain("signin.check_title"), `<h1>${t("signin.check_title")}</h1><p>${t("signin.check_body")}</p><p class="back"><a href="/login">${t("signin.back")}</a></p>`, null);
+  // Where to land after signing in: only the expense page is allowed, so the link can't be pointed elsewhere.
+  const next = f.next === "expense" ? "expense" : "";
+  const msg = layout(plain("signin.check_title"), `<h1>${t("signin.check_title")}</h1><p>${t("signin.check_body")}</p><p class="back"><a href="${next ? "/expense" : "/login"}">${t("signin.back")}</a></p>`, null);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return msg;
   const admin = await env.DB.prepare("SELECT email FROM admin_emails WHERE email = ?").bind(email).first();
   if (!admin && !(await memberByEmail(env, email))) return msg;
@@ -169,13 +172,14 @@ async function loginPost(request, env, ctx) {
   if (recent.n >= 3) return msg;
   const token = randomToken();
   await env.DB.prepare("INSERT INTO login_tokens (token_hash, email, expires_at) VALUES (?,?,?)").bind(await sha256hex(token), email, Date.now() + TOKEN_MS).run();
-  ctx.waitUntil(sendMail(env, email, plain("signin.mail_subject"), plain("signin.mail_body", { link: `${BASE}/verify?t=${token}` })));
+  ctx.waitUntil(sendMail(env, email, plain("signin.mail_subject"), plain("signin.mail_body", { link: `${BASE}/verify?t=${token}${next ? `&n=${next}` : ""}` })));
   return msg;
 }
 
 function verifyForm(url) {
   const token = url.searchParams.get("t") || "";
-  return layout(plain("signin.title"), `<h1>${t("signin.verify_heading")}</h1><form method="post" action="/verify"><input type="hidden" name="t" value="${esc(token)}"><button class="btn primary" type="submit">${t("signin.verify_button")}</button></form>`, null);
+  const next = url.searchParams.get("n") === "expense" ? "expense" : "";
+  return layout(plain("signin.title"), `<h1>${t("signin.verify_heading")}</h1><form method="post" action="/verify"><input type="hidden" name="t" value="${esc(token)}">${next ? `<input type="hidden" name="n" value="${next}">` : ""}<button class="btn primary" type="submit">${t("signin.verify_button")}</button></form>`, null);
 }
 
 async function verifyPost(request, env) {
@@ -193,7 +197,7 @@ async function verifyPost(request, env) {
   await env.DB.prepare("INSERT INTO sessions (token_hash, email, role, member_id, expires_at) VALUES (?,?,?,?,?)")
     .bind(await sha256hex(session), row.email, role, member ? member.id : null, Date.now() + maxAge * 1000).run();
   await env.DB.prepare("DELETE FROM login_tokens WHERE expires_at < ?").bind(Date.now()).run();
-  return redirect(role === "admin" ? "/" : "/me", { "set-cookie": `${SESSION_COOKIE}=${session}; Path=${PREFIX}; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax` });
+  return redirect(f.n === "expense" ? "/expense" : role === "admin" ? "/" : "/me", { "set-cookie": `${SESSION_COOKIE}=${session}; Path=${PREFIX}; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax` });
 }
 
 async function logout(request, env) {

@@ -87,8 +87,19 @@ test("home lists machines and supplies", async () => {
   assert.ok(html.includes(t("home.heading")));
   assert.ok(html.includes(t("home.intro")));
   assert.ok(html.includes("Test Saw") && html.includes("Test Glue"));
-  assert.ok(html.includes('href="/finances"'), "the finances link stays in the nav");
+  assert.ok(html.includes('href="/finances"'), "the finances link is in the footer");
   assert.ok(html.includes('href="/list"'));
+  assert.ok(html.includes(`href="/expense">${t("home.expense")}`), "the home page offers the expense page");
+  assert.ok(html.includes(`href="/expense">${t("site.nav.expenses")}`), "and so does the nav");
+});
+
+test("the short expense addresses lead to the expense page", async () => {
+  const env = setup();
+  for (const p of ["/expense", "/expenses", "/expense/"]) {
+    const res = await call(env, p);
+    assert.equal(res.status, 302, p);
+    assert.equal(res.headers.get("location"), "/finances/expense");
+  }
 });
 
 test("a machine's scan page, then its problem and unsafe forms", async () => {
