@@ -248,8 +248,8 @@ test("t() escapes values, raw() passes HTML through, plain() leaves text alone, 
   assert.equal(t("signin.check_title"), "Check your email");
   assert.equal(t("dues.heading", { month: "<b>x</b>" }), "&lt;b&gt;x&lt;/b&gt; dues");
   assert.equal(t("dues.credited", { link: raw("<a>y</a>") }), "<a>y</a> credited");
-  assert.equal(plain("me.owe", { amount: "O'Brien & Co" }), "You owe O'Brien & Co.");
-  assert.equal(t("me.owe", { amount: "O'Brien" }), "You owe O&#39;Brien.");
+  assert.equal(plain("me.owe", { amount: "O'Brien & Co", month: "May" }), "You owe O'Brien & Co for May.");
+  assert.equal(t("me.owe", { amount: "O'Brien", month: "May" }), "You owe O&#39;Brien for May.");
   assert.equal(t("home.lead_dues", { count: 0, paid: 0 }), "No dues expected this month.");
   assert.equal(t("home.lead_dues", { count: 1, paid: 0 }), "0 of 1 member has paid.");
   assert.equal(t("home.lead_dues", { count: 4, paid: 3 }), "3 of 4 members have paid.");
