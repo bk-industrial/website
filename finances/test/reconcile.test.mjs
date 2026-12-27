@@ -95,3 +95,16 @@ test("the page shows each line and its question; a decision is logged and change
   assert.match(home, /Being reconciled: the sheet says \$9,700\./);
   assert.match(await get("/compare"), /The Fund balance differs from the sheet by \$40\. 2 of 3 differences still need a decision\./);
 });
+
+test("lines to decide are grouped by where the evidence points, the unsettled ones first", async () => {
+  const env = await env0();
+  const ctx = { p: [], waitUntil(x) { this.p.push(x); }, passThroughOnException() {} };
+  const cookie = await signIn(env, ctx);
+  const c = (await env.DB.prepare("SELECT id FROM members WHERE name = 'Flex C'").first()).id;
+  await env.DB.prepare("INSERT INTO fund_review (key, finding, finding_at, suggest) VALUES (?, 'A test alert.', '2026-12-27T00:00:00Z', 'app')").bind(`dues:2026-12:${c}`).run();
+  const html = await (await worker.fetch(new Request(BASE + "/compare/fund", { headers: { cookie } }), env, ctx)).text();
+  const a = html.indexOf('id="g-unsettled"'), b = html.indexOf('id="g-app"');
+  assert.ok(a > 0 && b > a, "unsettled before the ones the evidence points to");
+  assert.match(html, /The evidence points to: This app is right/);
+  assert.match(html, /The evidence points to this app<\/a><\/dt><dd>\$300<small>1 line, more here<\/small>/);
+});
