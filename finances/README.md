@@ -8,9 +8,10 @@ It keeps its own ledger, built from sources (bank payment alerts, landlord invoi
 member replies), and checks it against the board's shared sheet (the Cost Log), so anyone can
 see where the two agree before relying on either.
 
-- `/` overview · `/dues` per member · `/landlord` invoices vs payments · `/deposits` · `/fund`
-  (flex dues pay the rent gap, electricity, internet and shop costs) · `/compare` vs the sheet ·
-  `/ledger` · `/members` · `/import`
+- Admin nav, one item per job: `/` Home (what needs you this month) · `/dues` who hasn't paid ·
+  `/expenses` · `/invoices` · `/more`. Under More: `/fund` Board update (the Fund balance, flex dues
+  pay the rent gap, electricity, internet and shop costs) · `/landlord` · `/deposits` · `/compare`
+  vs the sheet · `/members` · `/ledger` · `/import` · `/admin`
 - `/expenses` review queue for receipts members forward to **expenses@bkindustrial.art** or
   upload on `/me/expenses`. Known, verified senders with a readable total under the limit are
   approved automatically and credited against what they owe; everything else waits for an admin.

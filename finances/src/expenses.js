@@ -8,7 +8,7 @@ import {
 } from "./lib.js";
 import { audit, changes, autoApproveSettings, autoApproveForm } from "./records.js";
 import { t, plain, attr, tGroup, raw } from "./text.js";
-import { recomputeInvoices } from "./invoices.js";
+import { recomputeInvoices, getRules } from "./invoices.js";
 
 export const RAW_CAP = 10 * 1024 * 1024;
 export const FILE_CAP = 8 * 1024 * 1024;
@@ -620,39 +620,71 @@ function catSelect(sel, includeOther = true, id = "") {
   return `<select name="category"${id ? ` id="${id}"` : ""}>${Object.entries(CATEGORIES).filter(([k]) => includeOther || k !== "other").map(([k, v]) => `<option value="${k}"${k === sel ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
 }
 
+// What a member owes right now. With an invoice line for them on the newest invoice, that line's amount, less
+// anything paid or credited to that month since it was worked out. Otherwise their running balance through this month.
+async function whatTheyOwe(env, memberId) {
+  const inv = await latestInvoiceLine(env, memberId);
+  if (inv) {
+    const rows = (await env.DB.prepare(`SELECT kind, SUM(cents) AS c FROM ledger WHERE member_id = ? AND period = ? AND kind IN ('dues','dues_offset','expense','reimbursement') GROUP BY kind`).bind(memberId, inv.period).all()).results;
+    const g = (k) => Number((rows.find((r) => r.kind === k) || {}).c || 0);
+    const n = (v) => Number(v || 0);
+    const since = (g("dues") - n(inv.paid_cents)) + (g("expense") - g("reimbursement") - n(inv.credits_cents)) + Math.max(0, g("dues_offset") - n(inv.offsets_cents));
+    return { period: inv.period, cents: n(inv.due_cents) - since, explain: inv.explain || "" };
+  }
+  const period = periodOf(nyDate());
+  const bal = await memberBalance(env, memberId, period);
+  return { period, cents: bal.balance, explain: "" };
+}
+
 async function mePage(env, user, url) {
+  const M = (key, vars) => t(`me.${key}`, vars);
   let memberId = user.memberId;
-  if (user.role === "admin") {
+  const isAdmin = user.role === "admin";
+  if (isAdmin) {
     memberId = Number(url.searchParams.get("member")) || null;
     if (!memberId) {
       const ms = await membersList(env);
-      return layout(plain("me.preview_title"), `<h1>${t("me.preview_title")}</h1><p class="muted">${t("me.preview_help")}</p>
-<form method="get" action="/me">${memberSelect(ms, null, "member")}<button class="btn small" type="submit">${t("me.show")}</button></form>`, user);
+      return layout(plain("me.preview_title"), `<h1>${M("preview_title")}</h1><p class="muted">${M("preview_help")}</p>
+<form method="get" action="/me">${memberSelect(ms, null, "member")}<button class="btn small" type="submit">${M("show")}</button></form>`, user);
     }
   }
   const m = await env.DB.prepare("SELECT id, name, status, pays_by FROM members WHERE id = ?").bind(memberId).first();
   if (!m) return notFound(user);
-  const bal = await memberBalance(env, m.id);
-  const inv = await latestInvoiceLine(env, m.id);
-  const rows = bal.rows.slice().reverse().map((r) => `<tr><td>${esc(periodLabel(r.period))}</td><td class="n">${money(r.owed)}${r.invoiced ? "" : ` <small class="muted">${t("me.expected_tag")}</small>`}</td><td class="n">${money(r.paid)}</td><td class="n">${r.credits ? money(r.credits) : ""}</td><td class="n">${money(r.balance)}</td></tr>`).join("");
+  const owe = await whatTheyOwe(env, m.id);
+  const month = periodLabel(owe.period);
   const bold = (c) => raw(`<b>${money(c)}</b>`);
-  const balTxt = bal.balance > 0 ? t("me.owe", { amount: bold(bal.balance) }) : bal.balance < 0 ? t("me.credit", { amount: bold(-bal.balance) }) : t("me.square");
-  const invHtml = inv ? `<div class="card"><h3>${t("me.invoice", { month: periodLabel(inv.period), amount: money(Math.max(0, inv.due_cents)) })}</h3>
-<div class="meta">${esc(inv.explain || "")}</div></div>` : "";
-  const ach = m.pays_by === "direct_ach" ? `<p class="muted">${t("me.ach")}</p>` : "";
-  return layout(plain("me.title"), `<h1>${user.role === "admin" ? esc(m.name) : t("me.title")}</h1>
-<p style="font-size:1.3rem">${balTxt}</p>${ach}${invHtml}
-<p><a class="btn small" href="/me/expenses/new">${t("me.submit")}</a></p><p class="muted">${t("me.or_forward", { address: address() })}</p>
-<h2>${t("me.by_month")}</h2>
-${table(`<tr><th>${t("me.col_month")}</th><th class="n">${t("me.col_owed")}</th><th class="n">${t("me.col_paid")}</th><th class="n">${t("me.col_credits")}</th><th class="n">${t("me.col_balance")}</th></tr>${rows || `<tr><td colspan="5" class="muted">${t("me.empty")}</td></tr>`}`)}
-<p class="muted">${t("me.balance_help")}</p>`, user);
+  const lead = owe.cents > 0 ? M("owe", { amount: bold(owe.cents), month }) : M("paid_up", { month });
+  const credit = owe.cents < 0 ? `<p>${M("credit", { amount: bold(-owe.cents) })}</p>` : "";
+  const rules = await getRules(env);
+  const payTo = rules.pay_to || plain("invoice_email.default_pay_method");
+  const how = m.pays_by === "direct_ach" ? M("ach")
+    : owe.cents > 0 ? M("pay_by", { pay_to: payTo, month: month.split(" ")[0], day: rules.due_day })
+    : M("pay_how", { pay_to: payTo });
+  const recent = (await env.DB.prepare("SELECT id, vendor, description, cents, status, period, purchase_date, created_at FROM expenses WHERE member_id = ? ORDER BY created_at DESC, id DESC LIMIT 3").bind(m.id).all()).results;
+  const ST = tGroup("me.status");
+  const recentHtml = recent.length ? `<ul class="items">${recent.map((e) => {
+    const k = STATUS_CLASS[e.status] ? e.status : "review";
+    const label = e.status === "approved" && e.period ? M("credited_to", { month: periodLabel(e.period) }) : esc(ST[k]);
+    return `<li style="padding:.7rem .2rem"><b>${esc(e.vendor || e.description || plain("expenses.untitled"))}</b> · ${e.cents ? money(e.cents) : ""} ${badge(STATUS_CLASS[k], label)}</li>`;
+  }).join("")}</ul>` : `<p class="muted">${M("no_expenses")}</p>`;
+  const bal = await memberBalance(env, m.id);
+  const rows = bal.rows.slice().reverse().map((r) => `<tr><td>${esc(periodLabel(r.period))}</td><td class="n">${money(r.owed)}${r.invoiced ? "" : ` <small class="muted">${M("expected_tag")}</small>`}</td><td class="n">${money(r.paid)}</td><td class="n">${r.credits ? money(r.credits) : ""}</td><td class="n">${money(r.balance)}</td></tr>`).join("");
+  return layout(plain("me.title"), `<h1>${isAdmin ? esc(m.name) : M("title")}</h1>
+<p style="font-size:1.3rem;margin:.4rem 0">${lead}</p>${credit}
+${owe.explain ? `<p class="muted">${esc(owe.explain)}</p>` : ""}<p>${how}</p>
+<a class="btn primary" href="/expense">${M("submit")}</a>
+<h2>${M("recent")}</h2>${recentHtml}
+${!isAdmin && recent.length ? `<p><a href="/me/expenses">${M("see_all")}</a></p>` : ""}
+<details><summary>${M("by_month")}</summary>
+${table(`<tr><th>${M("col_month")}</th><th class="n">${M("col_owed")}</th><th class="n">${M("col_paid")}</th><th class="n">${M("col_credits")}</th><th class="n">${M("col_balance")}</th></tr>${rows || `<tr><td colspan="5" class="muted">${M("empty")}</td></tr>`}`)}
+<p class="muted">${M("balance_help")}</p></details>`, user);
 }
 
+// The member's line on the newest invoice, if they're on it.
 async function latestInvoiceLine(env, memberId) {
-  const invs = (await env.DB.prepare("SELECT period, lines_json FROM member_invoices ORDER BY period DESC LIMIT 6").all()).results;
-  for (const inv of invs) {
-    try { const l = (JSON.parse(inv.lines_json).members || []).find((x) => x.member_id === memberId); if (l) return { ...l, period: inv.period }; } catch {}
-  }
+  const inv = await env.DB.prepare("SELECT period, lines_json FROM member_invoices ORDER BY period DESC LIMIT 1").first();
+  if (!inv) return null;
+  try { const l = (JSON.parse(inv.lines_json).members || []).find((x) => x.member_id === memberId); if (l) return { ...l, period: inv.period }; } catch {}
   return null;
 }
 
@@ -764,13 +796,21 @@ async function serveFile(env, user, id) {
   });
 }
 
+// On a phone the card leads with one big Approve when the member and amount are known; the fields to change
+// first fold under it. Reject sits below with its reason.
 function decisionForms(e, members, suggestedPeriod) {
   const D = (key) => t(`decide.${key}`);
-  const approve = `<form method="post" action="/expenses/${e.id}/approve">
-<div class="row2"><div><label>${D("member")}</label>${memberSelect(members, e.member_id)}</div><div><label>${D("amount")}</label><input type="text" name="amount" inputmode="decimal" value="${e.cents ? (e.cents / 100).toFixed(2) : ""}" required></div></div>
-<div class="row2"><div><label>${D("category")}</label>${catSelect(e.category || "shop_project")}</div><div><label>${D("period")}</label><input type="month" name="period" placeholder="${attr("upload.period_placeholder")}" value="${esc(e.period || suggestedPeriod)}"></div></div>
-<div class="row2"><div><label>${D("date")}</label><input type="date" name="date" value="${esc(e.purchase_date || "")}"></div><div><label>${D("vendor")}</label><input type="text" name="vendor" value="${esc(e.vendor || "")}"></div></div>
-<button class="btn small primary" type="submit">${D(e.status === "approved" ? "save" : "approve")}</button></form>`;
+  const period = e.period || suggestedPeriod;
+  const fields = `<div class="row2"><div><label>${D("member")}</label>${memberSelect(members, e.member_id)}</div><div><label>${D("amount")}</label><input type="text" name="amount" inputmode="decimal" value="${e.cents ? (e.cents / 100).toFixed(2) : ""}" required></div></div>
+<div class="row2"><div><label>${D("category")}</label>${catSelect(e.category || "shop_project")}</div><div><label>${D("period")}</label><input type="month" name="period" placeholder="${attr("upload.period_placeholder")}" value="${esc(period)}"></div></div>
+<div class="row2"><div><label>${D("date")}</label><input type="date" name="date" value="${esc(e.purchase_date || "")}"></div><div><label>${D("vendor")}</label><input type="text" name="vendor" value="${esc(e.vendor || "")}"></div></div>`;
+  const full = (label) => `<form method="post" action="/expenses/${e.id}/approve">${fields}<button class="btn primary" type="submit">${label}</button></form>`;
+  const hidden = (name, v) => `<input type="hidden" name="${name}" value="${esc(v ?? "")}">`;
+  const quick = e.status === "review" && e.member_id && e.cents;
+  const approve = e.status === "approved" ? full(D("save"))
+    : quick ? `<form method="post" action="/expenses/${e.id}/approve">${hidden("member_id", e.member_id)}${hidden("amount", (e.cents / 100).toFixed(2))}${hidden("category", e.category || "shop_project")}${hidden("period", period)}${hidden("date", e.purchase_date)}${hidden("vendor", e.vendor)}<button class="btn primary" type="submit">${D("approve")}</button></form>
+<details><summary>${D("change_first")}</summary>${full(D("approve"))}</details>`
+    : full(D("approve"));
   const reject = e.status === "rejected" ? "" : `<form method="post" action="/expenses/${e.id}/reject" onsubmit="return confirm(${esc(JSON.stringify(plain("decide.reject_confirm")))})"><label>${D("reason")}</label><input type="text" name="note" maxlength="300"><button class="btn small danger" type="submit">${D("reject")}</button></form>`;
   const reopen = e.status !== "review" ? `<form method="post" action="/expenses/${e.id}/reopen"><button class="btn small" type="submit">${D("reopen")}</button></form>` : "";
   return `<div class="decide">${approve}${reject}${reopen}</div>`;
@@ -793,7 +833,9 @@ ${e.body_text ? `<details><summary>${t("expenses.mail_text")}</summary><pre>${es
 ${decisionForms(e, members, suggested)}</div>`;
 }
 
+// Leads with what needs a decision. Everything that needs no action folds away.
 async function adminExpenses(env, user, url) {
+  const X = (key, vars) => t(`expenses.${key}`, vars);
   const members = await membersList(env);
   const names = new Map(members.map((m) => [m.id, m.name]));
   const queue = (await env.DB.prepare("SELECT * FROM expenses WHERE status = 'review' ORDER BY created_at, id").all()).results;
@@ -803,17 +845,20 @@ async function adminExpenses(env, user, url) {
   for (const e of queue) cards.push(expenseCard(e, files.get(e.id), members, names.get(e.member_id), await creditPeriod(env, e.purchase_date)));
   const byMonth = new Map();
   for (const e of done) { const k = e.period || (e.created_at || "").slice(0, 7); if (!byMonth.has(k)) byMonth.set(k, []); byMonth.get(k).push(e); }
-  const hist = [...byMonth.entries()].map(([p, list]) => `<h3>${esc(validPeriod(p) ? periodLabel(p) : p)}</h3>${table(`<tr><th>#</th><th>${t("expenses.col_member")}</th><th>${t("expenses.col_vendor")}</th><th class="n">${t("expenses.col_amount")}</th><th>${t("expenses.col_status")}</th></tr>${list.map((e) => `<tr><td><a href="/expenses/${e.id}">${e.id}</a></td><td>${esc(names.get(e.member_id) || "?")}</td><td>${esc(e.vendor || "")}</td><td class="n">${e.cents ? money(e.cents) : ""}</td><td>${statusBadge(e.status)}</td></tr>`).join("")}`)}`).join("");
+  const hist = [...byMonth.entries()].map(([p, list]) => `<h3>${esc(validPeriod(p) ? periodLabel(p) : p)}</h3>${table(`<tr><th>#</th><th>${X("col_member")}</th><th>${X("col_vendor")}</th><th class="n">${X("col_amount")}</th><th>${X("col_status")}</th></tr>${list.map((e) => `<tr><td><a href="/expenses/${e.id}">${e.id}</a></td><td>${esc(names.get(e.member_id) || "?")}</td><td>${esc(e.vendor || "")}</td><td class="n">${e.cents ? money(e.cents) : ""}</td><td>${statusBadge(e.status)}</td></tr>`).join("")}`)}`).join("");
   const totals = (await env.DB.prepare("SELECT member_id, SUM(cents) AS c, COUNT(*) AS n FROM ledger WHERE kind = 'expense' AND member_id IS NOT NULL GROUP BY member_id ORDER BY c DESC").all()).results;
-  const totTbl = totals.length ? table(`<tr><th>${t("expenses.col_member")}</th><th class="n">${t("expenses.col_credited")}</th><th class="n">#</th></tr>${totals.map((x) => `<tr><td>${esc(names.get(x.member_id) || "?")}</td><td class="n">${money(x.c)}</td><td class="n">${x.n}</td></tr>`).join("")}`) : `<p class="muted">${t("expenses.credits_empty")}</p>`;
+  const totTbl = totals.length ? table(`<tr><th>${X("col_member")}</th><th class="n">${X("col_credited")}</th><th class="n">#</th></tr>${totals.map((x) => `<tr><td>${esc(names.get(x.member_id) || "?")}</td><td class="n">${money(x.c)}</td><td class="n">${x.n}</td></tr>`).join("")}`) : `<p class="muted">${X("credits_empty")}</p>`;
   const cfg = await autoApproveConfig(env);
-  return layout(plain("expenses.title"), `<h1>${t("expenses.title")}</h1>
-<p class="muted">${t(cfg.on ? "expenses.auto_on" : "expenses.auto_off", { amount: money(cfg.max) })}</p>
-${autoApproveForm(cfg, url.searchParams.get("auto"))}
-<h2>${t("expenses.waiting", { count: queue.length })}</h2>${cards.join("") || `<p class="muted">${t("expenses.caught_up")}</p>`}
-<h2>${t("expenses.credits_heading")}</h2>${totTbl}
-<h2>${t("upload.record_title")}</h2><details><summary>${t("expenses.record_summary")}</summary>${uploadForm(user, { action: "/expenses/new", members })}</details>
-<h2>${t("expenses.history")}</h2>${hist || `<p class="muted">${t("expenses.history_empty")}</p>`}`, user);
+  const autoMsg = url.searchParams.get("auto");
+  return layout(plain("expenses.title"), `<h1>${X("title")}</h1>
+<p style="font-size:1.3rem;margin:.4rem 0">${queue.length ? X("waiting", { count: queue.length }) : X("caught_up")}</p>
+${cards.join("")}
+<h2>${X("more")}</h2>
+<details><summary>${X("credits_heading")}</summary>${totTbl}</details>
+<details><summary>${t("upload.record_title")}</summary><p class="muted">${X("record_summary")}</p>${uploadForm(user, { action: "/expenses/new", members })}</details>
+<details><summary>${X("history")}</summary>${hist || `<p class="muted">${X("history_empty")}</p>`}</details>
+<details${autoMsg ? " open" : ""}><summary>${X("auto_heading")}</summary><p class="muted">${X(cfg.on ? "auto_on" : "auto_off", { amount: money(cfg.max) })}</p>
+${autoApproveForm(cfg, autoMsg)}</details>`, user);
 }
 
 async function adminExpenseDetail(env, user, id) {
