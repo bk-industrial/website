@@ -65,7 +65,7 @@ test("Board update shows the all-time Fund balance and a block to copy for the b
   assert.match(html, /<h1>Board update<\/h1>/);
   assert.match(html, /<div class="big">\$10,050<\/div>/);
   assert.match(html, /In January 2027, flex dues brought in \$300 and the Fund paid out \$250\./);
-  const copy = html.match(/<textarea id="copy" class="copy" readonly>([^<]*)<\/textarea>/)[1];
+  const copy = html.match(/<textarea id="copy" class="copy" rows="\d+" readonly>([^<]*)<\/textarea>/)[1];
   assert.match(copy, /^BKIA Fund balance: \$10,050 \(after January 2027\)\n/);
   assert.match(copy, /January 2027: flex dues in \$300, paid out \$250/);
   assert.match(copy, /Shop spending: \$30/);

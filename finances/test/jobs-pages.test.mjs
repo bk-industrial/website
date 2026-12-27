@@ -165,3 +165,16 @@ test("invoice pages say what comes next, and an admin previewing a member is tol
   const preview = await (await expenses(env, get("/me?member=1"), { email: "admin@example.com", role: "admin" })).text();
   assert.match(preview, /page as they see it/);
 });
+
+import { mount, navFor } from "../src/index.js";
+test("the menu marks the section a page belongs to, also on pages that don't say", async () => {
+  assert.equal(navFor("/expenses/12"), "/expenses");
+  assert.equal(navFor("/invoices/2027-01"), "/invoices");
+  assert.equal(navFor("/ledger"), "/more");
+  assert.equal(navFor("/me/expenses"), "/me/expenses");
+  assert.equal(navFor("/"), "/");
+  const env = await setup();
+  const html = await (await mount(await expenses(env, get("/expenses"), admin), "/expenses")).text();
+  assert.match(html, /<a href="\/finances\/expenses" aria-current="page">/);
+  assert.equal((html.match(/aria-current="page"/g) || []).length, 1);
+});

@@ -310,6 +310,10 @@ test("admin pages render, escape names, and show personal money separately", asy
   assert.match(ov, /Rent is paid\./);
   assert.match(ov, /What needs you/);
   assert.match(ov, /line(s)? differ(s)? from the sheet this month/);
+  // Deposits: the "to check" number matches Home's card, and rows needing a check come before the folded rest.
+  const depHtml = await (await call(env, "/deposits", { cookie })).text();
+  const homeDep = (ov.match(/(\d+) deposits? needs? a check/) || [, "0"])[1];
+  assert.ok(depHtml.includes(`<small>To check</small><b>${homeDep}</b>`), `deposits to check should be ${homeDep}`);
   const dues = await (await call(env, "/dues?m=2026-11", { cookie })).text();
   assert.match(dues, /No record yet \(pays by bank transfer\)/); // direct ACH with nothing seen
   assert.match(dues, /Gabe personal/); // personal-account flag still shows to admins

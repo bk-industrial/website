@@ -40,7 +40,7 @@ export default {
       console.log("error", errName(e));
       res = layout(plain("errors.title"), `<h1>${t("errors.title")}</h1><p>${t("errors.body")}</p><p class="back"><a href="/">${t("errors.back")}</a></p>`, null, { status: 500 });
     }
-    return mount(res);
+    return mount(res, inner.pathname);
   },
 
   async scheduled(event, env, ctx) {
@@ -66,12 +66,25 @@ export default {
 
 // Put /finances in front of our own links, form targets and redirects. Pages are built here, so every
 // in-app link is a double-quoted attribute that starts with a single "/".
-export async function mount(res) {
+// Which menu item a path belongs to, for pages that don't say. Anything not in the menu lives under More.
+export function navFor(path) {
+  const p = path.replace(/\/+$/, "") || "/";
+  for (const top of ["/me/expenses", "/me", "/dues", "/expenses", "/invoices", "/more"]) if (p === top || p.startsWith(top + "/")) return top;
+  return p === "/" ? "/" : "/more";
+}
+function markNav(html, path) {
+  if (html.includes('aria-current="page"')) return html;
+  const nav = html.match(/<nav class="sub[^"]*"[^>]*>[\s\S]*?<\/nav>/);
+  if (!nav) return html;
+  const marked = nav[0].replace(`<a href="${navFor(path)}">`, `<a href="${navFor(path)}" aria-current="page">`);
+  return html.replace(nav[0], marked);
+}
+export async function mount(res, path = "/") {
   const h = new Headers(res.headers);
   const loc = h.get("location");
   if (loc && loc.startsWith("/") && !loc.startsWith("//")) h.set("location", PREFIX + loc);
   if (!(h.get("content-type") || "").includes("text/html")) return new Response(res.body, { status: res.status, headers: h });
-  const html = (await res.text()).replace(/(\s(?:href|action|src|formaction)=")\/(?!\/)/g, `$1${PREFIX}/`);
+  const html = markNav(await res.text(), path).replace(/(\s(?:href|action|src|formaction)=")\/(?!\/)/g, `$1${PREFIX}/`);
   h.delete("content-length");
   return new Response(html, { status: res.status, headers: h });
 }
@@ -236,7 +249,7 @@ async function ledgerList(env, user, url) {
 <button class="btn small dark" type="submit">${t("ledger.filter")}</button> <a class="btn small" href="/ledger">${t("ledger.clear")}</a> <a class="btn small primary" href="/ledger/new">${t("ledger.add")}</a></form>`;
   const tr = rows.map((r) => {
     const s = signed(r);
-    return `<tr><td>${esc(r.txn_date)}</td><td>${esc(r.period)}</td><td>${esc(KIND_LABEL[r.kind] || r.kind)}${r.line ? ` <span class="muted">· ${esc(LINE_LABEL[r.line] || r.line)}${r.suite ? " " + esc(r.suite) : ""}</span>` : ""}</td>
+    return `<tr><td class="d">${esc(r.txn_date)}</td><td class="d">${esc(r.period)}</td><td>${esc(KIND_LABEL[r.kind] || r.kind)}${r.line ? ` <span class="muted">· ${esc(LINE_LABEL[r.line] || r.line)}${r.suite ? " " + esc(r.suite) : ""}</span>` : ""}</td>
 <td>${r.member_name ? `<a href="/members/${r.member_id}">${esc(r.member_name)}</a>` : `<span class="muted">${esc(r.counterparty || "")}</span>`}</td>
 <td class="n">${s === null ? `<span class="muted">${money(r.cents)}</span>` : money(s)}</td><td>${esc(ACCOUNT_LABEL[r.account] || r.account)}${r.personal ? " " + personalBadge() : ""}${confBadge(r.confidence)}</td>
 <td class="muted">${esc(SOURCE_LABEL[r.source] || r.source)}${r.note ? ` · ${esc(r.note.slice(0, 80))}` : ""}</td><td><a href="/ledger/${r.id}">${t(r.expense_id ? "ledger.view" : "ledger.edit")}</a></td></tr>`;
