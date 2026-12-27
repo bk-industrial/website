@@ -72,4 +72,27 @@ test("Board update shows the all-time Fund balance and a block to copy for the b
   assert.match(html, /The sheet&#39;s balance is \$10,050\.|The sheet's balance is \$10,050\./);
   assert.match(html, /<summary>Month by month<\/summary>/);
   assert.doesNotMatch(html, /Sheet in|Sheet out/);
+  // Next month's landlord bill arrives before its dues are set: the headline stays on the current month.
+  await env.DB.prepare("INSERT INTO ledger (txn_date, period, kind, cents, account, line, source_ref) VALUES ('2027-01-25', '2027-02', 'landlord_invoice', 160000, 'other', 'rent', 'r2')").run();
+  const later = await (await worker.fetch(new Request(BASE + "/fund", { headers: { cookie } }), env, ctx)).text();
+  assert.match(later, /<div class="big">\$10,050<\/div>/, "a month whose dues aren't in yet doesn't move the headline");
+  assert.match(later, /BKIA Fund balance: \$10,050 \(after January 2027\)/);
+  const home = await (await worker.fetch(new Request(BASE + "/", { headers: { cookie } }), env, ctx)).text();
+  assert.match(home, /\$10,050/);
+});
+
+import { duesSplit } from "../src/views.js";
+test("dues: a shortfall under a dollar counts as paid, a real one stays open", () => {
+  const m = (id) => ({ id, name: `Test ${id}` });
+  const dues = { rows: [
+    { member: m(1), status: "partial", expected: 75000, received: 74999 },
+    { member: m(2), status: "partial", expected: 75000, received: 50000 },
+    { member: m(3), status: "missing", expected: 75000, received: 0 },
+    { member: m(4), status: "paid", expected: 30000, received: 30000 },
+  ] };
+  const s = duesSplit(dues);
+  assert.deepEqual(s.open.map((r) => r.member.id), [2, 3]);
+  assert.ok(s.paid.some((r) => r.member.id === 1));
+  assert.equal(s.paidCount, 2);
+  assert.equal(s.out, 100000);
 });

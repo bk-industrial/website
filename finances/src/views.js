@@ -225,15 +225,18 @@ export const backToMore = () => `<p class="back"><a href="/more">${t("common.bac
 // Who still owes this month, who paid, who is paused. Gabe's own share (pays by: none) is not a debt.
 const OPEN_ORDER = { partial: 0, missing: 1, unverified: 2, due: 3 };
 export function duesSplit(dues) {
-  const open = dues.rows.filter((r) => r.status in OPEN_ORDER).map((r) => ({ ...r, left: Math.max(0, (r.expected || 0) - r.received) }))
+  // A shortfall under a dollar is rounding (e.g. $749.99 against $750), not someone to chase; it counts as paid here.
+  const all = dues.rows.map((r) => ({ ...r, left: Math.max(0, (r.expected || 0) - r.received) }));
+  const rounding = (r) => r.status === "partial" && r.left < 100;
+  const open = all.filter((r) => r.status in OPEN_ORDER && !rounding(r))
     .sort((a, b) => OPEN_ORDER[a.status] - OPEN_ORDER[b.status] || b.left - a.left || a.member.name.localeCompare(b.member.name));
-  const paid = dues.rows.filter((r) => r.status === "paid" || r.status === "paid_late" || r.status === "not_expected");
+  const paid = all.filter((r) => r.status === "paid" || r.status === "paid_late" || r.status === "not_expected" || rounding(r));
   const paused = dues.rows.filter((r) => r.status === "paused");
   const own = dues.rows.filter((r) => r.status === "own");
   const counted = dues.rows.filter((r) => r.expected > 0 && r.status !== "own");
   return {
     open, paid, paused, own, counted: counted.length,
-    paidCount: counted.filter((r) => r.status === "paid" || r.status === "paid_late").length,
+    paidCount: counted.filter((r) => r.status === "paid" || r.status === "paid_late" || (r.status === "partial" && (r.expected || 0) - r.received < 100)).length,
     out: sum(open, (r) => r.left), in: sum(counted, (r) => r.received), of: sum(counted, (r) => r.expected),
   };
 }
@@ -262,7 +265,8 @@ export async function overviewPage(env, user, url, today = nyDate()) {
   const dep = depositsFor(d);
   const cmp = compareFor(d, m);
   const series = fundSeries(d, await fundOpening(env));
-  const last = series[series.length - 1];
+  // The balance at the end of the month shown, not a later month whose dues haven't come in yet.
+  const last = series.filter((x) => x.period <= m).pop() || null;
   const review = await env.DB.prepare("SELECT COUNT(*) AS n FROM expenses WHERE status = 'review'").first();
   const inv = await env.DB.prepare("SELECT status FROM member_invoices WHERE period = ?").bind(next).first();
   let mailFails = 0;
@@ -427,8 +431,9 @@ export async function fundPage(env, user, url, today = nyDate()) {
   const d = await loadData(env);
   const op = await fundOpening(env);
   const rows = fundSeries(d, op);
-  const last = rows[rows.length - 1];
   const m = defaultPeriod(d, today);
+  // The current month's balance. A later month (next month's bills already in, dues not yet) stays in the table.
+  const last = rows.filter((x) => x.period <= m).pop() || null;
   const f = fundFor(d, m);
   const split = duesSplit(duesFor(d, m, today));
   const land = landlordFor(d).find((x) => x.period === m) || { invoiced: 0, paid: 0 };

@@ -3,7 +3,7 @@
 // member owes (ledger kind 'expense', account 'member_paid', source_ref 'expense:<id>').
 // Privacy: never log names, emails, amounts or mail content. Only counts and error class names.
 import {
-  esc, money, toCents, nowIso, nyDate, periodOf, addMonths, periodLabel, validPeriod, validDate,
+  esc, money, cash, toCents, nowIso, nyDate, periodOf, addMonths, periodLabel, validPeriod, validDate,
   randomToken, redirect, sameOrigin, form, memberByEmail, layout, table,
 } from "./lib.js";
 import { audit, changes, autoApproveSettings, autoApproveForm } from "./records.js";
@@ -652,7 +652,7 @@ async function mePage(env, user, url) {
   if (!m) return notFound(user);
   const owe = await whatTheyOwe(env, m.id);
   const month = periodLabel(owe.period);
-  const bold = (c) => raw(`<b>${money(c)}</b>`);
+  const bold = (c) => raw(`<b>${cash(c)}</b>`);
   const lead = owe.cents > 0 ? M("owe", { amount: bold(owe.cents), month }) : M("paid_up", { month });
   const credit = owe.cents < 0 ? `<p>${M("credit", { amount: bold(-owe.cents) })}</p>` : "";
   const rules = await getRules(env);
@@ -660,18 +660,23 @@ async function mePage(env, user, url) {
   const how = m.pays_by === "direct_ach" ? M("ach")
     : owe.cents > 0 ? M("pay_by", { pay_to: payTo, month: month.split(" ")[0], day: rules.due_day })
     : M("pay_how", { pay_to: payTo });
-  const recent = (await env.DB.prepare("SELECT id, vendor, description, cents, status, period, purchase_date, created_at FROM expenses WHERE member_id = ? ORDER BY created_at DESC, id DESC LIMIT 3").bind(m.id).all()).results;
+  let recent = (await env.DB.prepare("SELECT id, vendor, description, cents, status, period, purchase_date, created_at FROM expenses WHERE member_id = ? ORDER BY created_at DESC, id DESC LIMIT 3").bind(m.id).all()).results;
+  // Credits booked before the expense form existed (from the sheet) live only in the ledger; show those too.
+  if (recent.length < 3) {
+    const older = (await env.DB.prepare("SELECT counterparty AS vendor, note AS description, cents, period, txn_date AS purchase_date, txn_date AS created_at FROM ledger WHERE member_id = ? AND kind = 'expense' AND expense_id IS NULL ORDER BY txn_date DESC, id DESC LIMIT ?").bind(m.id, 3 - recent.length).all()).results;
+    recent = recent.concat(older.map((x) => ({ ...x, status: "approved" })));
+  }
   const ST = tGroup("me.status");
   const recentHtml = recent.length ? `<ul class="items">${recent.map((e) => {
     const k = STATUS_CLASS[e.status] ? e.status : "review";
     const label = e.status === "approved" && e.period ? M("credited_to", { month: periodLabel(e.period) }) : esc(ST[k]);
-    return `<li style="padding:.7rem .2rem"><b>${esc(e.vendor || e.description || plain("expenses.untitled"))}</b> · ${e.cents ? money(e.cents) : ""} ${badge(STATUS_CLASS[k], label)}</li>`;
+    return `<li style="padding:.7rem .2rem"><b>${esc(e.vendor || e.description || plain("expenses.untitled"))}</b> · ${e.cents ? cash(e.cents) : ""} ${badge(STATUS_CLASS[k], label)}</li>`;
   }).join("")}</ul>` : `<p class="muted">${M("no_expenses")}</p>`;
   const bal = await memberBalance(env, m.id);
   const rows = bal.rows.slice().reverse().map((r) => `<tr><td>${esc(periodLabel(r.period))}</td><td class="n">${money(r.owed)}${r.invoiced ? "" : ` <small class="muted">${M("expected_tag")}</small>`}</td><td class="n">${money(r.paid)}</td><td class="n">${r.credits ? money(r.credits) : ""}</td><td class="n">${money(r.balance)}</td></tr>`).join("");
   return layout(plain("me.title"), `<h1>${isAdmin ? esc(m.name) : M("title")}</h1>
 <p style="font-size:1.3rem;margin:.4rem 0">${lead}</p>${credit}
-${owe.explain ? `<p class="muted">${esc(owe.explain)}</p>` : ""}<p>${how}</p>
+<p>${how}</p>
 <a class="btn primary" href="/expense">${M("submit")}</a>
 <h2>${M("recent")}</h2>${recentHtml}
 ${!isAdmin && recent.length ? `<p><a href="/me/expenses">${M("see_all")}</a></p>` : ""}
@@ -681,8 +686,9 @@ ${table(`<tr><th>${M("col_month")}</th><th class="n">${M("col_owed")}</th><th cl
 }
 
 // The member's line on the newest invoice, if they're on it.
+// Only an invoice that went out to members counts: a computed or drafted one may still change after Jesse looks.
 async function latestInvoiceLine(env, memberId) {
-  const inv = await env.DB.prepare("SELECT period, lines_json FROM member_invoices ORDER BY period DESC LIMIT 1").first();
+  const inv = await env.DB.prepare("SELECT period, lines_json FROM member_invoices WHERE status = 'sent' ORDER BY period DESC LIMIT 1").first();
   if (!inv) return null;
   try { const l = (JSON.parse(inv.lines_json).members || []).find((x) => x.member_id === memberId); if (l) return { ...l, period: inv.period }; } catch {}
   return null;
