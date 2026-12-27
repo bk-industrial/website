@@ -342,7 +342,7 @@ test("rendered pages: no unfilled placeholders, no raw key names, no emdashes", 
   await env.DB.prepare("INSERT INTO expenses (member_id, submitted_via, vendor, cents, category, status, decision_note, decided_by, decided_at) VALUES (1, 'upload', 'Shop', 500, 'operating', 'rejected', 'personal', 'admin@example.com', '2026-12-04')").run();
   await storeInvoice(env, "2026-12");
   const admin = await signIn(env, "admin@example.com");
-  const pages = ["/", "/?m=2026-11", "/dues?m=2026-12", "/landlord", "/deposits", "/fund", "/compare", "/compare?m=2026-12", "/compare?m=2027-03", "/ledger", "/ledger?saved=1", "/ledger/new", "/ledger/1", "/members", "/members?e=name", "/members/1", "/members/1?ok=1", "/members/1?e=1", "/import", "/admin", "/admin?m=added", "/expenses", "/expenses/1", "/expenses/2", "/invoices", "/invoices?err=1", "/invoices/2026-12", "/invoices/2027-06", "/invoices/rules", "/me", "/me?member=1", "/nope"];
+  const pages = ["/", "/?m=2026-11", "/dues?m=2026-12", "/landlord", "/deposits", "/fund", "/compare", "/compare/fund", "/compare?m=2026-12", "/compare?m=2027-03", "/ledger", "/ledger?saved=1", "/ledger/new", "/ledger/1", "/members", "/members?e=name", "/members/1", "/members/1?ok=1", "/members/1?e=1", "/import", "/admin", "/admin?m=added", "/expenses", "/expenses/1", "/expenses/2", "/invoices", "/invoices?err=1", "/invoices/2026-12", "/invoices/2027-06", "/invoices/rules", "/me", "/me?member=1", "/nope"];
   for (const p of pages) {
     const res = await call(env, p, { cookie: admin });
     assert.ok([200, 404].includes(res.status), `${p} ${res.status}`);

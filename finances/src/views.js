@@ -4,6 +4,7 @@
 // Every word on these pages comes from text.json (see text.js).
 import { esc, money, cash, layout, addMonths, periodLabel, validPeriod, nyDate, nyTime, table } from "./lib.js";
 import { t, plain, tGroup, raw } from "./text.js";
+import { gapStatus } from "./reconcile.js";
 
 // ---------- labels ----------
 export const KIND_LABEL = tGroup("labels.kind");
@@ -264,7 +265,8 @@ export async function overviewPage(env, user, url, today = nyDate()) {
   const land = landlordFor(d).find((x) => x.period === m) || { invoiced: 0, paid: 0, balance: 0 };
   const dep = depositsFor(d);
   const cmp = compareFor(d, m);
-  const series = fundSeries(d, await fundOpening(env));
+  const op = await fundOpening(env);
+  const series = fundSeries(d, op);
   // The balance at the end of the month shown, not a later month whose dues haven't come in yet.
   const last = series.filter((x) => x.period <= m).pop() || null;
   const review = await env.DB.prepare("SELECT COUNT(*) AS n FROM expenses WHERE status = 'review'").first();
@@ -292,11 +294,13 @@ export async function overviewPage(env, user, url, today = nyDate()) {
   const toCheck = dep.rows.filter((r) => r.flags.some((f) => f[1] !== "mute")).length;
   if (toCheck) cards.push(todo(`<p><b>${H("deposits", { count: toCheck })}</b></p>`, "/deposits", "home.deposits_go"));
   const differ = cmp.counts.differ + cmp.counts.only_sheet + cmp.counts.only_dash;
+  const rec = await gapStatus(env, d, op, m);
+  if (rec.gap && rec.open) cards.push(todo(`<p><b>${H("reconcile", { count: rec.open })}</b> ${H("reconcile_gap", { amount: cash(Math.abs(rec.gap)) })}</p>`, "/compare/fund", "home.reconcile_go"));
   if (differ && cmp.sheetHasPeriod) cards.push(todo(`<p>${H("sheet", { count: differ })}</p>`, `/compare?m=${m}`, "home.sheet_go", "quiet"));
 
   const rent = land.invoiced === 0 && land.paid === 0 ? H("rent_none") : land.balance > 0 ? H("rent_left", { amount: cash(land.balance) }) : H("rent_paid");
   const sheetKnown = series.some((x) => x.sheetHas); // the sheet's own Fund rows, once imported
-  const fundLine = last ? `<dt><a href="/fund">${H("fund")}</a></dt><dd>${cash(last.running)}${sheetKnown && last.sheetRunning !== last.running ? `<small>${H("sheet_says", { amount: cash(last.sheetRunning) })}</small>` : ""}</dd>` : "";
+  const fundLine = last ? `<dt><a href="/fund">${H("fund")}</a></dt><dd>${cash(last.running)}${sheetKnown && last.sheetRunning !== last.running ? `<small><a href="/compare/fund">${H("reconciling", { amount: cash(last.sheetRunning) })}</a></small>` : ""}</dd>` : "";
   const body = `<h1>${esc(periodLabel(m))}</h1>
 <p class="lead">${H("lead_dues", { count: split.counted, paid: split.paidCount })} ${rent}</p>
 <h2>${H("needs_you")}</h2>
@@ -369,6 +373,8 @@ ${rest.length ? `<details><summary>${t("deposits.the_rest", { count: rest.length
 // ---------- Sheet check ----------
 export async function comparePage(env, user, url) {
   const d = await loadData(env);
+  const rec = await gapStatus(env, d, await fundOpening(env), defaultPeriod(d, nyDate()));
+  const fundCard = rec.gap ? `<div class="card todo"><p><b>${t("compare.fund_card", { gap: cash(Math.abs(rec.gap)), open: rec.open, count: rec.count })}</b></p><a class="btn dark" href="/compare/fund">${t("compare.fund_go")}</a></div>` : "";
   const snap = d.syncedAt ? `<p class="muted">${t("compare.snapshot", { at: nyTime(d.syncedAt) })}</p>` : `<div class="banner">${t("compare.no_snapshot", { link: pageLink("/import", "nav.import") })}</div>`;
   const m = url.searchParams.get("m");
   if (!validPeriod(m)) {
@@ -378,7 +384,7 @@ export async function comparePage(env, user, url) {
       return `<tr><td><a href="/compare?m=${p}">${esc(periodLabel(p))}</a>${c.sheetHasPeriod ? "" : " " + badge(t("compare.not_in_sheet"), "mute")}</td>${by("dues")}${by("invoices")}${by("payments")}${by("deposits")}</tr>`;
     }).join("");
     const cols = [["compare.col_month"], ["compare.col_dues"], ["compare.col_bills"], ["compare.col_paid"], ["compare.col_deposits"]];
-    return page("compare.title", `${backToMore()}<h1>${t("compare.title")}</h1><p class="lead">${t("compare.lead")}</p>${snap}${table(`${head(cols)}<tbody>${rows || emptyRow(5, t("compare.empty"))}</tbody>`)}`, user);
+    return page("compare.title", `${backToMore()}<h1>${t("compare.title")}</h1><p class="lead">${t("compare.lead")}</p>${fundCard}${snap}${table(`${head(cols)}<tbody>${rows || emptyRow(5, t("compare.empty"))}</tbody>`)}`, user);
   }
   const c = compareFor(d, m);
   const rowOf = (i) => `<tr><td>${esc(i.label)}</td>${n(i.ledger)}${n(i.sheet)}<td>${cmpBadge(i.state)}${i.state === "differ" ? ` <span class="muted">${t("compare.off_by", { amount: money(Math.abs(i.ledger - i.sheet)) })}</span>` : ""}</td></tr>`;
@@ -386,7 +392,7 @@ export async function comparePage(env, user, url) {
   // What a person came here for: the lines that don't agree, first. Everything else is folded.
   const all = [...c.items.dues, ...c.items.invoices, ...c.items.payments, ...c.items.deposits];
   const problems = all.filter((i) => i.state !== "agree").sort((a, b) => (a.state !== "differ") - (b.state !== "differ") || Math.abs((b.ledger || 0) - (b.sheet || 0)) - Math.abs((a.ledger || 0) - (a.sheet || 0)));
-  const body = `${backToMore()}<h1>${t("compare.heading", { month: periodLabel(m) })}</h1>${monthNav("/compare", m)}<p class="back"><a href="/compare">${t("compare.all_months")}</a></p>${snap}
+  const body = `${backToMore()}<h1>${t("compare.heading", { month: periodLabel(m) })}</h1>${monthNav("/compare", m)}<p class="back"><a href="/compare">${t("compare.all_months")}</a></p>${fundCard}${snap}
 ${c.sheetHasPeriod ? "" : `<div class="banner">${t("compare.sheet_empty")}</div>`}
 <div class="tiles">${tile(esc(CMP.agree), String(c.counts.agree), "", "ok")}${tile(esc(CMP.differ), String(c.counts.differ), "", c.counts.differ ? "bad" : "")}${tile(esc(CMP.only_sheet), String(c.counts.only_sheet), "", c.counts.only_sheet ? "warn" : "")}${tile(esc(CMP.only_dash), String(c.counts.only_dash), "", c.counts.only_dash ? "warn" : "")}</div>
 ${problems.length ? `<h2>${t("compare.problems", { count: problems.length })}</h2>${table(`${head([[""], ["compare.col_dashboard", "n"], ["compare.col_sheet", "n"], [""]])}<tbody>${problems.map(rowOf).join("")}</tbody>`)}` : `<p>${badge(t("compare.no_problems"), "ok")}</p>`}
@@ -443,6 +449,9 @@ export async function fundPage(env, user, url, today = nyDate()) {
   const m = defaultPeriod(d, today);
   // The current month's balance. A later month (next month's bills already in, dues not yet) stays in the table.
   const last = rows.filter((x) => x.period <= m).pop() || null;
+  // While the sheet and this app disagree, the board hears that the number is being reconciled, not a settled figure.
+  const rec = await gapStatus(env, d, op, m);
+  const reconciling = !!last && rows.some((x) => x.sheetHas) && last.sheetRunning !== last.running;
   const f = fundFor(d, m);
   const split = duesSplit(duesFor(d, m, today));
   const land = landlordFor(d).find((x) => x.period === m) || { invoiced: 0, paid: 0 };
@@ -464,7 +473,8 @@ export async function fundPage(env, user, url, today = nyDate()) {
     return `<li><b>${esc(periodLabel(x.period))}</b>: ${items.join(" ")}</li>`;
   }).join("");
   const copy = [
-    last ? plain("fund.copy_balance", { amount: cash(last.running), month: periodLabel(last.period) }) : "",
+    !last ? "" : reconciling ? plain("fund.copy_reconciling", { app: cash(last.running), sheet: cash(last.sheetRunning), month: periodLabel(last.period) })
+      : plain("fund.copy_balance", { amount: cash(last.running), month: periodLabel(last.period) }),
     plain("fund.copy_month", { month: periodLabel(m), in: cash(f.flexIn), out: cash(f.out) }),
     plain("fund.copy_dues", { amount: cash(split.in), total: cash(split.of) }),
     plain("fund.copy_rent", { paid: cash(land.paid), billed: cash(land.invoiced) }),
@@ -474,6 +484,7 @@ export async function fundPage(env, user, url, today = nyDate()) {
   const cols = [["fund.col_month"], ["fund.col_flex_in", "n"], ["fund.col_rent_gap", "n"], ["fund.col_power", "n"], ["fund.col_credits", "n"], ["fund.col_purchases", "n"], ["fund.col_net", "n"], ["fund.col_balance", "n"]];
   const body = `${backToMore()}<h1>${F("title")}</h1>
 ${last ? `<p class="muted">${F("balance_after", { month: periodLabel(last.period) })}</p><div class="big">${cash(last.running)}</div>` : `<p class="muted">${F("empty")}</p>`}
+${reconciling ? `<div class="banner">${F("reconciling", { sheet: cash(last.sheetRunning), open: rec.open, count: rec.count })} <a href="/compare/fund">${F("reconcile_go")}</a></div>` : ""}
 <p class="lead">${F("lead", { month: periodLabel(m), in: cash(f.flexIn), out: cash(f.out) })}</p>
 <dl class="nums"><dt><a href="/dues?m=${m}">${F("dues")}</a></dt><dd>${cash(split.in)}<small>${t("home.of", { amount: cash(split.of) })}</small></dd>
 <dt><a href="/landlord">${F("rent")}</a></dt><dd>${cash(land.paid)}<small>${t("home.of_billed", { amount: cash(land.invoiced) })}</small></dd>

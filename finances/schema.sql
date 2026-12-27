@@ -169,3 +169,16 @@ CREATE TABLE IF NOT EXISTS sessions (
   member_id INTEGER,
   expires_at INTEGER NOT NULL
 );
+
+-- Fund reconciliation with the sheet: one row per difference line (reconcile.js). Admins record a decision and a
+-- note; finding is what the mail showed when it was checked. Nothing here changes the ledger or the sheet.
+CREATE TABLE IF NOT EXISTS fund_review (
+  key TEXT PRIMARY KEY,      -- e.g. dues:2026-07:19, cost:176, rest
+  finding TEXT,
+  finding_at TEXT,
+  suggest TEXT,              -- open | sheet | app | both: where the evidence points
+  decision TEXT,             -- open | sheet | app | both
+  note TEXT,
+  decided_by TEXT,
+  decided_at TEXT
+);
