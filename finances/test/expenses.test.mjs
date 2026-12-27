@@ -243,7 +243,7 @@ test("pages: members see only their own data; admins review, approve, reject", a
   let r = await route(env, get("/me"), memberA);
   let html = await r.text();
   assert.equal(r.status, 200);
-  assert.match(html, /You owe <b>\$665\.73<\/b>/);
+  assert.match(html, /You owe <b>\$665\.73<\/b> for [A-Z][a-z]+ \d{4}\./);
   assert.doesNotMatch(html, /Test Member B/);
   r = await route(env, get("/me/expenses"), memberA);
   html = await r.text();
@@ -261,7 +261,7 @@ test("pages: members see only their own data; admins review, approve, reject", a
 
   r = await route(env, get("/expenses"), admin);
   html = await r.text();
-  assert.match(html, /Waiting for review \(1\)/);
+  assert.match(html, /1 waiting for you\./);
   assert.match(html, /unknown sender/);
   // cross-site POST refused
   assert.equal((await route(env, post("/expenses/2/approve", { member_id: String(B), amount: "19.99" }, { origin: "https://evil.example" }), admin)).status, 403);

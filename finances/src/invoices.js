@@ -284,23 +284,60 @@ const label = (groupKey, v) => esc(tGroup(groupKey)[v] || v || "");
 const back = () => `<p class="back"><a href="/invoices">${t("common.back_to", { page: plain("invoices.title") })}</a></p>`;
 function loadLines(row) { try { return JSON.parse(row.lines_json); } catch { return { members: [] }; } }
 
+// Where a month's invoice stands. "Approved" has no stored state yet: it counts as done only once the invoice
+// went to members, and otherwise shows as the step after "Sent to Jesse" without claiming it happened.
+function invoiceStage(row, bills) {
+  const st = row?.status;
+  const toJesse = st === "drafted" || st === "sent" || !!row?.drafted_at;
+  const sent = st === "sent";
+  const done = { bills: bills > 0 || !!row, worked: !!row, to_jesse: toJesse, approved: sent, to_members: sent };
+  const lead = sent ? "invoices.lead.sent" : toJesse ? "invoices.lead.drafted" : row ? "invoices.lead.computed" : "invoices.lead.bills";
+  return { done, lead };
+}
+const STEPS = [["bills", "invoices.steps.bills"], ["worked", "invoices.steps.worked"], ["to_jesse", "invoices.steps.to_jesse"], ["approved", "invoices.steps.approved"], ["to_members", "invoices.steps.to_members"]];
+const STEP_STATE = { done: "invoices.step_state.done", next: "invoices.step_state.next", later: "invoices.step_state.later" };
+const STEP_MARK = { done: "✓", next: "→", later: "○" };
+function stepList(done) {
+  const next = STEPS.find(([k]) => !done[k])?.[0];
+  return `<ol style="list-style:none;padding:0;margin:.6rem 0">${STEPS.map(([k, key]) => {
+    const state = done[k] ? "done" : k === next ? "next" : "later";
+    return `<li style="display:flex;gap:.6rem;align-items:center;min-height:44px;border-bottom:1px solid #ccc${state === "next" ? ";font-weight:700" : state === "later" ? ";color:var(--muted)" : ""}"><span aria-hidden="true" style="width:1.4rem;text-align:center">${STEP_MARK[state]}</span><span>${t(key)}</span><span class="vh">${t(STEP_STATE[state])}</span></li>`;
+  }).join("")}</ol>`;
+}
+
 async function listPage(env, user, url) {
   const invs = (await env.DB.prepare("SELECT period, subject, status, computed_at, drafted_at, lines_json FROM member_invoices ORDER BY period DESC").all()).results;
   const ll = (await env.DB.prepare("SELECT period, COUNT(*) AS n, SUM(cents) AS c FROM ledger WHERE kind = 'landlord_invoice' GROUP BY period").all()).results;
   const llMap = new Map(ll.map((r) => [r.period, r]));
   const invMap = new Map(invs.map((i) => [i.period, i]));
   const periods = [...new Set([...invMap.keys(), ...llMap.keys()])].sort().reverse();
-  const rows = periods.map((p) => {
+  const rowFor = (p) => {
     const i = invMap.get(p), l = llMap.get(p);
     const d = i ? loadLines(i) : null;
     return `<tr><td><a href="/invoices/${p}">${esc(periodLabel(p))}</a></td><td class="n">${l ? money(l.c) : `<span class="muted">${t("invoices.none")}</span>`}</td><td class="n">${d ? money(d.due_total_cents) : ""}</td><td>${i ? statusBadge(i.status) : badge("mute", t("invoices.not_computed"))}</td><td>${i ? esc(String(i.computed_at).slice(0, 16).replace("T", " ")) : ""}</td></tr>`;
-  }).join("");
+  };
+  const head = `<tr><th>${t("invoices.col_month")}</th><th class="n">${t("invoices.col_landlord")}</th><th class="n">${t("invoices.col_owe")}</th><th>${t("invoices.col_status")}</th><th>${t("invoices.col_computed")}</th></tr>`;
   const err = url.searchParams.get("err") ? `<div class="banner danger">${t("invoices.bad_month")}</div>` : "";
+  let lead = `<p style="font-size:1.3rem;margin:.4rem 0">${t("invoices.empty")}</p>`;
+  if (periods.length) {
+    const p = periods[0];
+    const row = invMap.get(p), bills = llMap.get(p)?.n || 0;
+    const { done, lead: leadKey } = invoiceStage(row, bills);
+    const month = periodLabel(p).split(" ")[0];
+    const act = row ? `<a class="btn primary" href="/invoices/${p}">${t("invoices.open", { month })}</a>`
+      : `<form method="post" action="/invoices/${p}/recompute"><button class="btn primary" type="submit">${t("invoices.work_out", { month })}</button></form>`;
+    const d = row ? loadLines(row) : null;
+    lead = `<div class="card"><h2 style="margin:0 0 .3rem">${esc(periodLabel(p))}</h2>
+<p style="font-size:1.15rem;margin:.2rem 0">${t(leadKey, { month: periodLabel(p) })}</p>${bills ? `<p class="muted">${t("invoices.lead_bills", { amount: money(llMap.get(p).c) })}${d ? ` ${t("invoices.lead_total", { amount: money(d.due_total_cents) })}` : ""}</p>` : ""}
+${stepList(done)}${act}</div>`;
+  }
+  const past = periods.slice(1);
   return layout(plain("invoices.title"), `${err}<h1>${t("invoices.title")}</h1>
-<p class="muted">${t("invoices.help")}</p>
+${lead}
+${past.length ? `<details><summary>${t("invoices.past", { count: past.length })}</summary>${table(head + past.map(rowFor).join(""))}</details>` : ""}
+<details><summary>${t("invoices.compute_heading")}</summary><form method="post" action="/invoices/compute"><label>${t("invoices.compute_month")}</label><input type="month" name="period" placeholder="${attr("invoices.compute_placeholder")}" required><button class="btn small primary" type="submit">${t("invoices.compute")}</button></form></details>
 <p class="back"><a href="/invoices/rules">${t("invoices.rules_link")}</a></p>
-${table(`<tr><th>${t("invoices.col_month")}</th><th class="n">${t("invoices.col_landlord")}</th><th class="n">${t("invoices.col_owe")}</th><th>${t("invoices.col_status")}</th><th>${t("invoices.col_computed")}</th></tr>${rows || `<tr><td colspan="5" class="muted">${t("invoices.empty")}</td></tr>`}`)}
-<h2>${t("invoices.compute_heading")}</h2><form method="post" action="/invoices/compute"><label>${t("invoices.compute_month")}</label><input type="month" name="period" placeholder="${attr("invoices.compute_placeholder")}" required><button class="btn small primary" type="submit">${t("invoices.compute")}</button></form>`, user);
+<p class="muted">${t("invoices.help")}</p>`, user);
 }
 
 async function detailPage(env, user, period) {
@@ -323,6 +360,7 @@ async function detailPage(env, user, period) {
   const confirmRecompute = st !== "computed" ? ` onsubmit="return confirm(${esc(JSON.stringify(plain("invoices.recompute_confirm", { status: INV_STATUS[st] || st })))})"` : "";
   return layout(periodLabel(period), `${back()}${warn}
 <h1>${esc(periodLabel(period))} ${statusBadge(st)}</h1>
+<p style="font-size:1.15rem;margin:.4rem 0">${t(invoiceStage(row, 1).lead, { month: periodLabel(period) })}</p>
 <p class="muted">${t(row.drafted_at ? "invoices.meta_drafted" : "invoices.meta", { ...meta, mode: raw(meta.mode) })}</p>
 <h2>${t("invoices.breakdown")}</h2>
 ${table(`<tr><th>${t("invoices.col_member")}</th><th class="n">${t("invoices.col_charge")}</th><th class="n">${t("invoices.col_credits")}</th><th class="n">${t("invoices.col_offsets")}</th><th class="n">${t("invoices.col_paid")}</th><th class="n">${t("invoices.col_carried")}</th><th class="n">${t("invoices.col_due")}</th></tr>${tbl}
