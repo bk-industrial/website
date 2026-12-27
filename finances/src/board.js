@@ -39,32 +39,35 @@ export async function boardFacts(env, d, m, f, balance) {
   } catch { /* no expenses table in an old copy */ }
   return {
     rent, goal, goalCents: goal && rent ? Math.round(goal.months * rent) : null, monthsCovered: rent ? balance / rent : null,
-    flexPaying, flexActive, flexPaused, cover: f.out ? Math.round((f.flexIn / f.out) * 100) : null,
+    flexPaying, flexActive, flexPaused, flexIn: f.flexIn, out: f.out,
     next, expNextSet: expNext.length > 0, flexExpNext, prorated,
     paused: by("paused"), leaving: by("leaving"), joining: by("joining"), owed, review,
   };
 }
 
 // The section on Board update, and its lines for the copy text.
-export function boardSection(x, balance, m) {
+export function boardSection(x, balance, m, reconciling = false) {
   const pct = x.goalCents ? Math.min(100, Math.round((balance / x.goalCents) * 100)) : null;
   const reserve = x.goal
     ? `<p>${B("reserve", { balance: cash(balance), goal: cash(x.goalCents || 0), months: x.goal.months })}</p>${pct != null ? `<div class="bar" role="img" aria-label="${esc(BP("reserve_pct", { pct }))}"><span style="width:${pct}%"></span></div><p class="muted">${B("reserve_pct", { pct })}</p>` : ""}`
     : `<p class="muted">${B("reserve_unset")}</p>`;
+  const recNote = reconciling && x.goal ? `<p class="muted">${B("reserve_reconciling")}</p>` : "";
+  const coverKey = x.out ? (x.flexIn >= x.out ? "cover" : "cover_short") : null;
+  const coverVars = { in: cash(x.flexIn), out: cash(x.out), diff: cash(Math.abs(x.flexIn - x.out)), month: periodLabel(m) };
   const covered = x.monthsCovered != null ? `<p>${B("months_covered", { months: x.monthsCovered.toFixed(1), rent: cash(x.rent) })}</p>` : "";
-  const flex = `<p>${B("flex", { paying: x.flexPaying, active: x.flexActive, paused: x.flexPaused })}${x.cover != null ? " " + B("cover", { pct: x.cover, month: periodLabel(m) }) : ""}</p>`;
+  const flex = `<p>${B("flex", { paying: x.flexPaying, active: x.flexActive, paused: x.flexPaused })}${coverKey ? " " + (coverKey === "cover" ? B("cover", coverVars) : B("cover_short", coverVars)) : ""}</p>`;
   const names = (list) => list.length ? esc(list.join(", ")) : esc(BP("nobody"));
   const changes = `<ul class="plain"><li>${B("paused", { names: names(x.paused) })}</li><li>${B("leaving", { names: names(x.leaving) })}</li><li>${B("joining", { names: names(x.joining) })}</li>${x.prorated.map((p) => `<li>${B("prorated", { name: p.name, amount: cash(p.cents), month: periodLabel(x.next) })}</li>`).join("")}</ul>
 <p class="muted">${x.expNextSet ? B("next_flex", { month: periodLabel(x.next), amount: cash(x.flexExpNext) }) : B("next_unset", { month: periodLabel(x.next) })}</p>`;
   const owed = `<p>${x.owed.count ? B("owed", { amount: cash(x.owed.cents), count: x.owed.count, month: periodLabel(x.owed.period) }) : B("owed_none")}${x.review ? " " + B("owed_review", { count: x.review }) : ""} <a href="/expenses">${B("owed_go")}</a></p>`;
-  const html = `<h2>${B("safe")}</h2>${reserve}${covered}
+  const html = `<h2>${B("safe")}</h2>${reserve}${covered}${recNote}
 <h2>${B("flex_heading")}</h2>${flex}
 <h2>${B("changes_heading")}</h2>${changes}
 <h2>${B("owed_heading")}</h2>${owed}`;
   const copy = [
-    x.goal && x.goalCents ? BP("copy_reserve", { balance: cash(balance), goal: cash(x.goalCents), months: x.goal.months, pct }) : "",
+    x.goal && x.goalCents ? BP(reconciling ? "copy_reserve_reconciling" : "copy_reserve", { balance: cash(balance), goal: cash(x.goalCents), months: x.goal.months, pct }) : "",
     x.monthsCovered != null ? BP("copy_months", { months: x.monthsCovered.toFixed(1) }) : "",
-    BP("copy_flex", { paying: x.flexPaying, active: x.flexActive, paused: x.flexPaused }) + (x.cover != null ? " " + BP("copy_cover", { pct: x.cover }) : ""),
+    BP("copy_flex", { paying: x.flexPaying, active: x.flexActive, paused: x.flexPaused }) + (coverKey ? " " + (coverKey === "cover" ? BP("copy_cover", coverVars) : BP("copy_cover_short", coverVars)) : ""),
     x.paused.length ? BP("copy_paused", { names: x.paused.join(", ") }) : "",
     x.leaving.length ? BP("copy_leaving", { names: x.leaving.join(", ") }) : "",
     x.joining.length ? BP("copy_joining", { names: x.joining.join(", ") }) : "",
