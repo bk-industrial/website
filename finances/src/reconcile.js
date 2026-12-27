@@ -125,7 +125,7 @@ export async function reconcilePage(env, user, url) {
   const delta = (c) => c > 0 ? R("delta_up", { amount: cash(c) }) : R("delta_down", { amount: cash(-c) });
   const card = (l) => {
     const r = rv.get(l.key) || {};
-    const sug = r.suggest && DECISIONS.includes(r.suggest) ? `<p>${badge(RP("suggested", { answer: DEC[r.suggest] }), "info")}</p>` : "";
+    const sug = !r.finding ? "" : r.suggest && r.suggest !== "open" && DECISIONS.includes(r.suggest) ? `<p>${badge(RP("suggested", { answer: DEC[r.suggest] }), "info")}</p>` : `<p>${badge(RP("unsettled"), "warn")}</p>`;
     const ev = (label, list, none) => `<p class="muted" style="margin:.2rem 0"><b>${label}</b> ${list.length ? list.map(esc).join("; ") : none}</p>`;
     const opts = DECISIONS.map((k) => `<option value="${k}"${(r.decision || "open") === k ? " selected" : ""}>${esc(DEC[k])}</option>`).join("");
     const by = r.decided_by ? `<p class="muted">${R("decided_by", { who: r.decided_by, when: nyTime(r.decided_at) })}</p>` : "";
@@ -143,6 +143,12 @@ ${r.finding ? `<p style="margin:.4rem 0"><b>${R("finding_label", { date: nyTime(
   };
   const open = g.lines.filter((l) => !decided(rv.get(l.key)));
   const closed = g.lines.filter((l) => decided(rv.get(l.key)));
+  // Lines still to decide, grouped by where the evidence points: the ones it doesn't settle come first.
+  const SUG = ["unsettled", "app", "sheet", "both"];
+  const sugOf = (l) => { const s = (rv.get(l.key) || {}).suggest; return s && s !== "open" && SUG.includes(s) ? s : "unsettled"; };
+  const groups = SUG.map((k) => ({ k, lines: open.filter((l) => sugOf(l) === k) })).filter((x) => x.lines.length);
+  const GH = tGroup("reconcile.groups");
+  const summary = groups.length ? `<dl class="nums">${groups.map((x) => `<dt><a href="#g-${x.k}">${esc(GH[x.k])}</a></dt><dd>${cash(Math.abs(sum(x.lines, (l) => l.delta)))}<small>${R("group_sub", { count: x.lines.length, dir: sum(x.lines, (l) => l.delta) < 0 ? RP("dir_less") : RP("dir_more") })}</small></dd>`).join("")}</dl>` : "";
   const other = otherDiffs(d, g.upTo);
   const CMP = tGroup("compare_state");
   const otherHtml = other.length ? `<ul class="items">${other.map((i) => `<li style="padding:.5rem .2rem">${esc(periodLabel(i.period))} · <b>${esc(i.label)}</b>: ${R("other_row", { app: i.ledger == null ? RP("none") : money(i.ledger), sheet: i.sheet == null ? RP("none") : money(i.sheet) })} ${badge(CMP[i.state] || i.state, i.state === "differ" ? "bad" : "warn")} <a href="/compare?m=${i.period}">${R("other_open")}</a></li>`).join("")}</ul>` : `<p class="muted">${R("other_empty")}</p>`;
@@ -153,7 +159,7 @@ ${g.lines.length ? `<p>${R("progress", { count: g.lines.length, done })}</p>` : 
 <dl class="nums"><dt>${R("start")}</dt><dd>${cash(g.sheet)}</dd>
 <dt>${R("moves", { count: g.lines.length })}</dt><dd>${g.gap > 0 ? "+" : g.gap < 0 ? "-" : ""}${cash(Math.abs(g.gap))}</dd>
 <dt>${R("end")}</dt><dd>${cash(g.app)}</dd></dl>
-${open.length ? `<h2>${R("open_heading", { count: open.length })}</h2>${open.map(card).join("")}` : ""}
+${open.length ? `<h2>${R("open_heading", { count: open.length })}</h2>${summary}${groups.map((x) => `<h3 id="g-${x.k}">${esc(GH[x.k])}</h3>${x.lines.map(card).join("")}`).join("")}` : ""}
 ${closed.length ? `<h2>${R("closed_heading", { count: closed.length })}</h2>${closed.map(card).join("")}` : ""}
 <h2>${R("other_title")}</h2><p class="muted">${R("other_lead")}</p>${otherHtml}
 <details><summary>${R("how")}</summary><p class="muted">${R("how_body")}</p></details>`;

@@ -1040,7 +1040,8 @@
       "export_backup": "Downloaded a backup",
       "backup_manual": "Backed up by hand",
       "fund_decision": "Fund difference decided",
-      "fund_finding": "Fund difference checked in the mail"
+      "fund_finding": "Fund difference checked in the mail",
+      "reserve_goal": "Reserve goal changed"
     }
   },
 
@@ -1115,6 +1116,16 @@
     "ev_app_none_dues": "no payment found. A missing bank alert doesn't prove nobody paid.",
     "finding_label": "What the mail shows ({date}):",
     "suggested": "The evidence points to: {answer}",
+    "unsettled": "The evidence doesn't settle this",
+    "groups": {
+      "unsettled": "The evidence doesn't settle these",
+      "app": "The evidence points to this app",
+      "sheet": "The evidence points to the sheet",
+      "both": "The evidence says both need a fix"
+    },
+    "group_sub": { "one": "{count} line, {dir}", "other": "{count} lines, {dir}" },
+    "dir_less": "less here",
+    "dir_more": "more here",
     "question_label": "To decide:",
     "decide": "Record a decision",
     "decision_label": "Decision",
@@ -1137,5 +1148,47 @@
     "other_empty": "None.",
     "how": "How the lines are worked out",
     "how_body": "Each month, flex dues are compared member by member, and the costs this app takes from the Fund are matched to the sheet's Fund rows. A cost the sheet's rows don't cover gets its own line. Anything left over shows as not explained, so the lines always add up to the gap."
+  },
+  "board": {
+    "safe": "Are we safe?",
+    "reserve": "The Fund holds {balance} toward a reserve of {goal}, {months} months of rent.",
+    "reserve_pct": "{pct}% of the reserve goal",
+    "reserve_unset": "No reserve goal is set yet.",
+    "months_covered": "That covers {months} months of rent at {rent} a month.",
+    "flex_heading": "Do flex dues cover the Fund's costs?",
+    "flex": "{paying} of {active} active flex members paid this month. Flex members on pause: {paused}.",
+    "cover": "Their dues covered {pct}% of what the Fund paid out in {month}.",
+    "changes_heading": "Who's paused, leaving or joining",
+    "paused": "Paused: {names}",
+    "leaving": "Leaving: {names}",
+    "joining": "Joining: {names}",
+    "nobody": "nobody",
+    "prorated": "{name} owes {amount} for {month}, less than a full month.",
+    "next_flex": "Flex dues expected for {month}: {amount}.",
+    "next_unset": "Dues for {month} aren't set yet.",
+    "owed_heading": "What the shop owes members",
+    "owed": {
+      "one": "{amount} in {count} approved expense, coming off {month} dues.",
+      "other": "{amount} in {count} approved expenses, coming off dues from {month}."
+    },
+    "owed_none": "No approved expenses are waiting to come off dues.",
+    "owed_review": {
+      "one": "{count} more is waiting for review.",
+      "other": "{count} more are waiting for review."
+    },
+    "owed_go": "Open expenses",
+    "reserve_set": "Set the reserve goal",
+    "reserve_label": "Reserve goal, in months of rent",
+    "reserve_note_label": "Where it comes from",
+    "reserve_save": "Save",
+    "reserve_help": "The goal is worked out from this month's rent bills. Changing it goes in the change history.",
+    "copy_reserve": "Reserve: {balance} of the {goal} goal ({months} months of rent), {pct}%",
+    "copy_months": "That covers {months} months of rent",
+    "copy_flex": "Flex members: {paying} of {active} paid, and {paused} on pause.",
+    "copy_cover": "Their dues covered {pct}% of the Fund's costs.",
+    "copy_paused": "Paused: {names}",
+    "copy_leaving": "Leaving: {names}",
+    "copy_joining": "Joining: {names}",
+    "copy_owed": "Owed to members: {amount} in expense credits, coming off {month} dues"
   }
 }

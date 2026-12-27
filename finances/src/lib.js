@@ -232,6 +232,7 @@ dl.nums{display:grid;grid-template-columns:1fr auto;gap:.3rem 1rem;margin:.4rem 
 dl.nums dt{margin:0}dl.nums dt a,ul.rows .meta a{display:inline-flex;align-items:center;min-height:44px}dl.nums dd{margin:0;text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
 dl.nums dd small{display:block;font-weight:400;color:var(--muted)}
 textarea.copy{min-height:0;font-size:.95rem;line-height:1.5}
+.bar{height:12px;border:1px solid var(--ink);background:var(--paper-deep);margin:.4rem 0}.bar span{display:block;height:100%;background:var(--ok)}
 ul.more{list-style:none;padding:0;margin:0;border-top:1px solid var(--ink)}
 ul.more li{border-bottom:1px solid var(--ink)}
 ul.more a{display:block;padding:.8rem .2rem;min-height:56px;text-decoration:none}

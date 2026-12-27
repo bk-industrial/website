@@ -5,6 +5,7 @@
 import { esc, money, cash, layout, addMonths, periodLabel, validPeriod, nyDate, nyTime, table } from "./lib.js";
 import { t, plain, tGroup, raw } from "./text.js";
 import { gapStatus } from "./reconcile.js";
+import { boardFacts, boardSection, reserveForm } from "./board.js";
 
 // ---------- labels ----------
 export const KIND_LABEL = tGroup("labels.kind");
@@ -472,6 +473,8 @@ export async function fundPage(env, user, url, today = nyDate()) {
     }
     return `<li><b>${esc(periodLabel(x.period))}</b>: ${items.join(" ")}</li>`;
   }).join("");
+  const bf = await boardFacts(env, d, m, f, last ? last.running : 0);
+  const board = boardSection(bf, last ? last.running : 0, m);
   const copy = [
     !last ? "" : reconciling ? plain("fund.copy_reconciling", { app: cash(last.running), sheet: cash(last.sheetRunning), month: periodLabel(last.period) })
       : plain("fund.copy_balance", { amount: cash(last.running), month: periodLabel(last.period) }),
@@ -480,6 +483,7 @@ export async function fundPage(env, user, url, today = nyDate()) {
     plain("fund.copy_rent", { paid: cash(land.paid), billed: cash(land.invoiced) }),
     plain("fund.copy_deposits", { amount: cash(dep.held) }),
     plain("fund.copy_shop", { amount: cash(shop) }),
+    ...board.copy,
   ].filter(Boolean).join("\n");
   const cols = [["fund.col_month"], ["fund.col_flex_in", "n"], ["fund.col_rent_gap", "n"], ["fund.col_power", "n"], ["fund.col_credits", "n"], ["fund.col_purchases", "n"], ["fund.col_net", "n"], ["fund.col_balance", "n"]];
   const body = `${backToMore()}<h1>${F("title")}</h1>
@@ -490,6 +494,7 @@ ${reconciling ? `<div class="banner">${F("reconciling", { sheet: cash(last.sheet
 <dt><a href="/landlord">${F("rent")}</a></dt><dd>${cash(land.paid)}<small>${t("home.of_billed", { amount: cash(land.invoiced) })}</small></dd>
 <dt><a href="/deposits">${F("deposits")}</a></dt><dd>${cash(dep.held)}</dd>
 <dt><a href="/expenses">${F("shop")}</a></dt><dd>${cash(shop)}<small>${F("shop_sub", { credits: cash(f.memberCredits), purchases: cash(f.shopPurchases) })}</small></dd></dl>
+${board.html}${reserveForm(bf.goal)}
 <h2><label for="copy" style="margin:0">${F("copy")}</label></h2>
 <textarea id="copy" class="copy" rows="${copy.split("\n").length + 1}" readonly>${esc(copy)}</textarea>
 <button class="btn primary" type="button" onclick="navigator.clipboard.writeText(document.getElementById('copy').value).then(()=>{this.textContent=${esc(JSON.stringify(plain("fund.copied")))}})">${F("copy_button")}</button>
