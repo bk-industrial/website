@@ -10,6 +10,7 @@ import { t, plain, raw } from "./text.js";
 import { applyImport, processStaged, recomputeFor, validateLedgerRow, KINDS, ACCOUNTS, SOURCES, CONFIDENCE, LINES } from "./import.js";
 import { handleExpenseEmail, expensesRoute, expensePage } from "./expenses.js";
 import { invoicesRoute, recomputeInvoices } from "./invoices.js";
+import { reconcilePage, reconcilePost } from "./reconcile.js";
 import { audit, changes, recordsRoute, recordsSection, maybeBackup } from "./records.js";
 import {
   overviewPage, duesPage, landlordPage, depositsPage, comparePage, fundPage, morePage, backToMore, badge, personalBadge, confBadge,
@@ -134,6 +135,7 @@ async function route(request, env, ctx) {
     if (path === "/fund") return fundPage(env, user, url);
     if (path === "/more") return morePage(env, user);
     if (path === "/compare") return comparePage(env, user, url);
+    if (path === "/compare/fund") return reconcilePage(env, user, url);
     if (path === "/ledger") return ledgerList(env, user, url);
     if (path === "/ledger/new") return ledgerForm(env, user, null, url);
     if ((m = path.match(/^\/ledger\/(\d+)$/))) return ledgerForm(env, user, Number(m[1]), url);
@@ -150,6 +152,7 @@ async function route(request, env, ctx) {
     if ((m = path.match(/^\/members\/(\d+)$/))) return memberSave(request, env, user, Number(m[1]));
     if ((m = path.match(/^\/members\/(\d+)\/expected$/))) return expectedSet(request, env, user, Number(m[1]));
     if ((m = path.match(/^\/members\/(\d+)\/fill$/))) return expectedFill(request, env, user, Number(m[1]));
+    if ((m = path.match(/^\/compare\/fund\/([a-z]+(?::[\w-]+){0,2})$/))) return reconcilePost(request, env, user, m[1]);
     if (path === "/import") return importPost(request, env, user);
     if (path === "/import/process") return importProcess(env);
     if (path === "/admin/add") return adminAdd(request, env, user);

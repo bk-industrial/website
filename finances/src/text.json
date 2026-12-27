@@ -221,7 +221,10 @@
     "rent": "Rent paid",
     "of_billed": "of {amount} billed",
     "fund": "Fund balance",
-    "sheet_says": "The sheet says {amount}."
+    "reconciling": "Being reconciled: the sheet says {amount}.",
+    "reconcile": { "one": "{count} Fund difference with the sheet needs a decision.", "other": "{count} Fund differences with the sheet need a decision." },
+    "reconcile_gap": "They're {amount} apart.",
+    "reconcile_go": "Review the Fund differences"
   },
   "more": {
     "title": "More",
@@ -316,6 +319,8 @@
   "compare": {
     "title": "Check against the sheet",
     "heading": "{month} against the sheet",
+    "fund_card": "The Fund balance differs from the sheet by {gap}. {open} of {count} differences still need a decision.",
+    "fund_go": "Review the Fund differences",
     "lead": "Where this app and the shared sheet disagree. Pick a month to see each line.",
     "snapshot": "Sheet snapshot from {at}. Matched by month and amount, since the sheet books dues on the 1st.",
     "no_snapshot": "No sheet snapshot yet. Import the sheet's Cost Log on {link}.",
@@ -358,6 +363,9 @@
     "shop": "Shop spending",
     "shop_sub": "{credits} credited, {purchases} bought",
     "copy": "Copy for the board",
+    "copy_reconciling": "BKIA Fund balance: being reconciled. This app says {app} and the sheet says {sheet} (after {month})",
+    "reconciling": "This number is being reconciled with the sheet, which says {sheet}. {open} of {count} differences still need a decision.",
+    "reconcile_go": "Review the differences",
     "copy_balance": "BKIA Fund balance: {amount} (after {month})",
     "copy_button": "Copy",
     "copied": "Copied",
@@ -1001,7 +1009,8 @@
       "settings": "Settings",
       "admin_emails": "Admins",
       "mail_failures": "Email that didn't go out",
-      "audit_log": "Change history"
+      "audit_log": "Change history",
+      "fund_review": "Fund reconciliation"
     },
     "actions": {
       "expense_received": "Expense came in",
@@ -1029,7 +1038,9 @@
       "export_json": "Downloaded JSON",
       "export_csv": "Downloaded a table",
       "export_backup": "Downloaded a backup",
-      "backup_manual": "Backed up by hand"
+      "backup_manual": "Backed up by hand",
+      "fund_decision": "Fund difference decided",
+      "fund_finding": "Fund difference checked in the mail"
     }
   },
 
@@ -1048,5 +1059,83 @@
     "another": "Got another one?",
     "see_mine": "See your expenses",
     "see_all": "See all expenses"
+  },
+  "reconcile": {
+    "title": "Fund reconciliation",
+    "lead": "After {month}, the sheet says the Fund holds {sheet} and this app says {app}, {gap} apart. Each line below is one difference, from the sheet's number to this app's.",
+    "agree": "The sheet and this app agree: the Fund holds {amount}.",
+    "progress": {
+      "one": "{done} of {count} line decided.",
+      "other": "{done} of {count} lines decided."
+    },
+    "what_numbers": "Both numbers are the BKIA Fund: flex dues in, less what the Fund pays. Neither is a bank balance.",
+    "start": "The sheet's Fund balance",
+    "moves": {
+      "one": "The {count} line below",
+      "other": "The {count} lines below"
+    },
+    "end": "This app's Fund balance",
+    "open_heading": {
+      "one": "{count} line to decide",
+      "other": "{count} lines to decide"
+    },
+    "closed_heading": {
+      "one": "{count} line decided",
+      "other": "{count} lines decided"
+    },
+    "delta_up": "{amount} more here than on the sheet",
+    "delta_down": "{amount} less here than on the sheet",
+    "who_dues": "{name}, {month} dues",
+    "sheet_dues": "The sheet books {amount}.",
+    "sheet_dues_none": "The sheet books nothing.",
+    "app_dues": "This app has {amount} paid.",
+    "app_dues_none": "This app has no payment.",
+    "q_sheet_only": "Did {name} pay for {month}, or were they paused or gone?",
+    "q_app_only": "Should the sheet book {name}'s {month} payment?",
+    "q_amount": "Which amount is right for {name} in {month}?",
+    "who_in": "Other money in, {month}",
+    "sheet_in": "The sheet has {amount} in.",
+    "app_in": "This app has {amount} in.",
+    "q_in": "Which money in does one side have that the other doesn't?",
+    "who_cost": "{what}, {month}",
+    "sheet_cost_none": "The sheet doesn't take it from the Fund.",
+    "app_cost": "This app takes {amount} from the Fund.",
+    "q_cost": "Is this a Fund cost, and should the sheet show it?",
+    "who_costs": "Other costs, {month}",
+    "sheet_out": "The sheet has {amount} out.",
+    "app_out": "This app has {amount} out.",
+    "q_costs": "Which costs does one side have that the other doesn't?",
+    "who_rest": "Not explained by the lines above",
+    "q_rest": "This part of the gap needs a closer look.",
+    "ev_app": "This app's record:",
+    "ev_sheet": "The sheet's row:",
+    "ev_app_row": "{date}, {amount}, {source}, {account}",
+    "ev_sheet_row": "{date}, {amount}, {what}",
+    "ev_none": "none.",
+    "ev_app_none_dues": "no payment found. A missing bank alert doesn't prove nobody paid.",
+    "finding_label": "What the mail shows ({date}):",
+    "suggested": "The evidence points to: {answer}",
+    "question_label": "To decide:",
+    "decide": "Record a decision",
+    "decision_label": "Decision",
+    "decisions": {
+      "open": "Still open",
+      "sheet": "The sheet is right",
+      "app": "This app is right",
+      "both": "Both need a fix"
+    },
+    "note_label": "Note",
+    "save": "Save",
+    "decide_help": "This records your call for the two of you. It doesn't change the ledger, the opening balance or the sheet.",
+    "decided_by": "{who}, {when}",
+    "saved": "Saved. Nothing in the ledger or the sheet changed.",
+    "none": "nothing",
+    "other_title": "Differences that don't change the Fund",
+    "other_lead": "Full members' dues, landlord bills and payments, and deposits. They're worth checking, but they don't move the Fund balance.",
+    "other_row": "this app {app}, the sheet {sheet}",
+    "other_open": "Open the month",
+    "other_empty": "None.",
+    "how": "How the lines are worked out",
+    "how_body": "Each month, flex dues are compared member by member, and the costs this app takes from the Fund are matched to the sheet's Fund rows. A cost the sheet's rows don't cover gets its own line. Anything left over shows as not explained, so the lines always add up to the gap."
   }
 }

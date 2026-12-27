@@ -10,7 +10,7 @@ export const VERSION = 1;
 // Parents before children so a restore never trips a foreign key. Sign-in tokens and sessions are left out:
 // they're secrets and expire within days anyway.
 export const TABLES = ["members", "expenses", "expense_files", "expected", "ledger", "member_invoices", "sheet_rows",
-  "imports", "staged_imports", "settings", "admin_emails", "mail_failures", "audit_log"];
+  "imports", "staged_imports", "settings", "admin_emails", "mail_failures", "audit_log", "fund_review"];
 const PAGE = 500;
 const KEEP_DAILY = 35;        // days of nightly backups kept; the one from the 1st of each month is kept for good
 const BACKUP_HOUR = 3;        // New York time
