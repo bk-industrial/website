@@ -304,6 +304,8 @@
     "ok": "OK",
     "entries": "entries",
     "empty": "No deposits recorded.",
+    "none_to_check": "No deposit needs a check.",
+    "the_rest": {"one": "The other {count} member", "other": "The other {count} members"},
     "unmatched": "Deposit entries not matched to a member",
     "flag_roster_only": "Paid before June 2026 (roster amount)",
     "flag_roster_differs": "Roster says {amount}",

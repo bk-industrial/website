@@ -209,6 +209,7 @@ summary{cursor:pointer;font-weight:700;padding:.6rem 0}
 table.t{width:100%;border-collapse:collapse;font-size:.9rem;margin:.6rem 0}
 table.t td,table.t th{border-bottom:1px solid #ccc;padding:.35rem .4rem;text-align:left;vertical-align:top}
 table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+table.t td.d{white-space:nowrap;font-variant-numeric:tabular-nums}
 .badge{display:inline-block;padding:.05rem .4rem;border:1px solid var(--ink);font-size:.75rem;white-space:nowrap}
 .ok{background:#d9f2d9}.warn{background:#fff1c2}.bad{background:#ffd6d6}.info{background:#e3ecff}.mute{background:#eee}
 nav.sub{display:flex;flex-wrap:wrap;gap:0 .9rem;margin:.5rem 0 1rem}
@@ -230,7 +231,7 @@ ul.rows .meta{color:var(--muted);font-size:.88rem}
 dl.nums{display:grid;grid-template-columns:1fr auto;gap:.3rem 1rem;margin:.4rem 0 1rem;border-top:1px solid var(--ink);padding-top:.5rem}
 dl.nums dt{margin:0}dl.nums dt a,ul.rows .meta a{display:inline-flex;align-items:center;min-height:44px}dl.nums dd{margin:0;text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
 dl.nums dd small{display:block;font-weight:400;color:var(--muted)}
-textarea.copy{min-height:9rem;font-size:.95rem}
+textarea.copy{min-height:0;font-size:.95rem;line-height:1.5}
 ul.more{list-style:none;padding:0;margin:0;border-top:1px solid var(--ink)}
 ul.more li{border-bottom:1px solid var(--ink)}
 ul.more a{display:block;padding:.8rem .2rem;min-height:56px;text-decoration:none}
@@ -240,6 +241,7 @@ summary{min-height:44px}
 .monthnav{display:flex;flex-wrap:wrap;align-items:center;gap:0 1rem}
 pre.inv{white-space:pre-wrap;border:1px solid #ccc;padding:.7rem;background:#fff;font-size:.85rem}
 body.wide .wrap{width:min(100% - 2rem,72rem)}
+body.wide nav.sub.main{max-width:44rem}
 .scroll{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
 main{overflow-wrap:break-word}.tile b{overflow-wrap:anywhere}
 input[type=checkbox]{width:24px;height:24px;vertical-align:middle;accent-color:var(--signal)}
@@ -251,6 +253,7 @@ label.check{display:flex;align-items:center;gap:.6rem;min-height:44px}label.chec
 a.tile{display:block;color:inherit;text-decoration:none}a.tile:hover{outline:2px solid var(--signal)}
 input[type=date],input[type=month],input[type=search]{width:100%;min-height:44px;font:inherit;padding:.55rem;border:2px solid var(--ink);background:#fffdf8;color:var(--ink);border-radius:0}
 form.inline{display:flex;flex-wrap:wrap;gap:.5rem;align-items:flex-end;margin:.5rem 0}form.inline label{margin:0;font-size:.85rem}form.inline select,form.inline input{width:auto}
+@media (min-width:700px){.btn{display:inline-flex;width:auto;min-width:14rem;min-height:52px;padding:.7rem 1.6rem}}
 @media (max-width:600px){h1{font-size:1.6rem}.row2{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}table.t a{display:inline-flex;align-items:center;min-height:44px}.decide .btn.small{width:100%;margin:.4rem 0}form.inline label{flex:1 1 100%}form.inline select,form.inline input{width:100%}}
 `;
 

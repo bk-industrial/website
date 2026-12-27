@@ -354,12 +354,16 @@ export async function landlordPage(env, user) {
 export async function depositsPage(env, user) {
   const d = await loadData(env);
   const dep = depositsFor(d);
-  const tr = dep.rows.map((r) => `<tr><td><a href="/members/${r.member.id}">${esc(r.member.name)}</a> ${r.member.status !== "active" ? badge(label(STATUS_LABEL, r.member.status), r.member.status === "left" || r.member.status === "leaving" ? "warn" : "mute") : ""}</td>${n(r.roster)}${n(r.in)}${n(r.refunds || null)}<td class="n"><b>${money(r.held)}</b></td><td>${r.flags.map((f) => badge(esc(f[0]), f[1])).join(" ") || badge(t("deposits.ok"), "ok")}${r.inferred ? " " + badge(t("badges.inferred"), "warn") : ""}${r.personal ? " " + personalBadge() : ""} <a href="/ledger?member=${r.member.id}&kind=deposit_in">${t("deposits.entries")}</a></td></tr>`).join("");
-  const um = dep.unmatched.length ? `<h2>${t("deposits.unmatched")}</h2>${table(dep.unmatched.map((x) => `<tr><td>${esc(x.txn_date)}</td><td>${label(KIND_LABEL, x.kind)}</td><td>${esc(x.counterparty || "?")}</td>${n(x.cents)}<td><a href="/ledger/${x.id}">${t("common.assign")}</a></td></tr>`).join(""))}` : "";
-  const flagged = dep.rows.filter((r) => r.flags.length).length;
+  // Same count as Home's card: a row needs a check when it has a flag that isn't just background (mute).
+  const needs = (r) => r.flags.some((f) => f[1] !== "mute");
+  const row = (r) => `<tr><td><a href="/members/${r.member.id}">${esc(r.member.name)}</a> ${r.member.status !== "active" ? badge(label(STATUS_LABEL, r.member.status), r.member.status === "left" || r.member.status === "leaving" ? "warn" : "mute") : ""}</td>${n(r.roster)}${n(r.in)}${n(r.refunds || null)}<td class="n"><b>${money(r.held)}</b></td><td>${r.flags.map((f) => badge(esc(f[0]), f[1])).join(" ") || badge(t("deposits.ok"), "ok")}${r.inferred ? " " + badge(t("badges.inferred"), "warn") : ""}${r.personal ? " " + personalBadge() : ""} <a href="/ledger?member=${r.member.id}&kind=deposit_in">${t("deposits.entries")}</a></td></tr>`;
+  const check = dep.rows.filter(needs), rest = dep.rows.filter((r) => !needs(r));
+  const um = dep.unmatched.length ? `<h2>${t("deposits.unmatched")}</h2>${table(dep.unmatched.map((x) => `<tr><td class="d">${esc(x.txn_date)}</td><td>${label(KIND_LABEL, x.kind)}</td><td>${esc(x.counterparty || "?")}</td>${n(x.cents)}<td><a href="/ledger/${x.id}">${t("common.assign")}</a></td></tr>`).join(""))}` : "";
+  const flagged = check.length;
   const cols = [["deposits.col_member"], ["deposits.col_roster", "n"], ["deposits.col_in", "n"], ["deposits.col_refunded", "n"], ["deposits.col_held", "n"], ["deposits.col_check"]];
   return page("deposits.title", `${backToMore()}<h1>${t("deposits.title")}</h1><p class="muted">${t("deposits.lead")}</p><div class="tiles">${tile(t("deposits.held"), money(dep.held))}${tile(t("deposits.to_check"), String(flagged), t("deposits.to_check_sub"), flagged ? "warn" : "ok")}</div>
-${table(`${head(cols)}<tbody>${tr || emptyRow(6, t("deposits.empty"))}</tbody>`)}${um}`, user);
+${dep.rows.length ? `${check.length ? table(`${head(cols)}<tbody>${check.map(row).join("")}</tbody>`) : `<p>${badge(t("deposits.none_to_check"), "ok")}</p>`}
+${rest.length ? `<details><summary>${t("deposits.the_rest", { count: rest.length })}</summary>${table(`${head(cols)}<tbody>${rest.map(row).join("")}</tbody>`)}</details>` : ""}` : `<p class="muted">${t("deposits.empty")}</p>`}${um}`, user);
 }
 
 // ---------- Sheet check ----------
@@ -476,7 +480,7 @@ ${last ? `<p class="muted">${F("balance_after", { month: periodLabel(last.period
 <dt><a href="/deposits">${F("deposits")}</a></dt><dd>${cash(dep.held)}</dd>
 <dt><a href="/expenses">${F("shop")}</a></dt><dd>${cash(shop)}<small>${F("shop_sub", { credits: cash(f.memberCredits), purchases: cash(f.shopPurchases) })}</small></dd></dl>
 <h2><label for="copy" style="margin:0">${F("copy")}</label></h2>
-<textarea id="copy" class="copy" readonly>${esc(copy)}</textarea>
+<textarea id="copy" class="copy" rows="${copy.split("\n").length + 1}" readonly>${esc(copy)}</textarea>
 <button class="btn primary" type="button" onclick="navigator.clipboard.writeText(document.getElementById('copy').value).then(()=>{this.textContent=${esc(JSON.stringify(plain("fund.copied")))}})">${F("copy_button")}</button>
 <details><summary>${F("by_month")}</summary>
 ${table(`${head(cols)}<tbody>${tr || emptyRow(8, F("empty"))}${op ? `<tr class="muted"><td>${F("opening", { date: op.as_of })}</td><td colspan="6"></td>${n(op.cents)}</tr>` : ""}</tbody>`)}</details>
