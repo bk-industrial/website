@@ -71,6 +71,7 @@ test("Board update shows the all-time Fund balance and a block to copy for the b
   assert.match(copy, /Shop spending: \$30/);
   assert.match(html, /The sheet&#39;s balance is \$10,050\.|The sheet's balance is \$10,050\./);
   assert.match(html, /<summary>Month by month<\/summary>/);
+  assert.match(html, /<button class="btn primary" type="button" onclick="navigator.clipboard.writeText[^"]*">Copy<\/button>/);
   assert.doesNotMatch(html, /Sheet in|Sheet out/);
   // Next month's landlord bill arrives before its dues are set: the headline stays on the current month.
   await env.DB.prepare("INSERT INTO ledger (txn_date, period, kind, cents, account, line, source_ref) VALUES ('2027-01-25', '2027-02', 'landlord_invoice', 160000, 'other', 'rent', 'r2')").run();

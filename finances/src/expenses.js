@@ -674,7 +674,7 @@ async function mePage(env, user, url) {
   }).join("")}</ul>` : `<p class="muted">${M("no_expenses")}</p>`;
   const bal = await memberBalance(env, m.id);
   const rows = bal.rows.slice().reverse().map((r) => `<tr><td>${esc(periodLabel(r.period))}</td><td class="n">${money(r.owed)}${r.invoiced ? "" : ` <small class="muted">${M("expected_tag")}</small>`}</td><td class="n">${money(r.paid)}</td><td class="n">${r.credits ? money(r.credits) : ""}</td><td class="n">${money(r.balance)}</td></tr>`).join("");
-  return layout(plain("me.title"), `<h1>${isAdmin ? esc(m.name) : M("title")}</h1>
+  return layout(plain("me.title"), `${isAdmin ? `<div class="banner">${M("preview_banner", { name: m.name })} <a href="/me">${M("preview_other")}</a></div>` : ""}<h1>${isAdmin ? esc(m.name) : M("title")}</h1>
 <p style="font-size:1.3rem;margin:.4rem 0">${lead}</p>${credit}
 <p>${how}</p>
 <a class="btn primary" href="/expense">${M("submit")}</a>

@@ -2,7 +2,7 @@
 // so Gabe can adjust them on /invoices/rules without a deploy. The worker never sends the invoice: a monthly
 // routine reads member_invoices and puts the text in a Gmail draft for Gabe's Send.
 // Privacy: never log names, emails, amounts or bodies.
-import { esc, money, nowIso, addMonths, periodLabel, validPeriod, redirect, sameOrigin, form, layout, table } from "./lib.js";
+import { esc, money, nowIso, nyTime, addMonths, periodLabel, validPeriod, redirect, sameOrigin, form, layout, table } from "./lib.js";
 import { t, plain, attr, tGroup, raw } from "./text.js";
 
 // The email's fixed sentences are in text.json under invoice_email; the board's own settings stay on /invoices/rules.
@@ -292,7 +292,8 @@ function invoiceStage(row, bills) {
   const sent = st === "sent";
   const done = { bills: bills > 0 || !!row, worked: !!row, to_jesse: toJesse, approved: sent, to_members: sent };
   const lead = sent ? "invoices.lead.sent" : toJesse ? "invoices.lead.drafted" : row ? "invoices.lead.computed" : "invoices.lead.bills";
-  return { done, lead };
+  const next = sent ? "invoices.next.sent" : toJesse ? "invoices.next.drafted" : row ? "invoices.next.computed" : "invoices.next.bills";
+  return { done, lead, next };
 }
 const STEPS = [["bills", "invoices.steps.bills"], ["worked", "invoices.steps.worked"], ["to_jesse", "invoices.steps.to_jesse"], ["approved", "invoices.steps.approved"], ["to_members", "invoices.steps.to_members"]];
 const STEP_STATE = { done: "invoices.step_state.done", next: "invoices.step_state.next", later: "invoices.step_state.later" };
@@ -314,7 +315,7 @@ async function listPage(env, user, url) {
   const rowFor = (p) => {
     const i = invMap.get(p), l = llMap.get(p);
     const d = i ? loadLines(i) : null;
-    return `<tr><td><a href="/invoices/${p}">${esc(periodLabel(p))}</a></td><td class="n">${l ? money(l.c) : `<span class="muted">${t("invoices.none")}</span>`}</td><td class="n">${d ? money(d.due_total_cents) : ""}</td><td>${i ? statusBadge(i.status) : badge("mute", t("invoices.not_computed"))}</td><td>${i ? esc(String(i.computed_at).slice(0, 16).replace("T", " ")) : ""}</td></tr>`;
+    return `<tr><td><a href="/invoices/${p}">${esc(periodLabel(p))}</a></td><td class="n">${l ? money(l.c) : `<span class="muted">${t("invoices.none")}</span>`}</td><td class="n">${d ? money(d.due_total_cents) : ""}</td><td>${i ? statusBadge(i.status) : badge("mute", t("invoices.not_computed"))}</td><td>${i ? esc(nyTime(i.computed_at)) : ""}</td></tr>`;
   };
   const head = `<tr><th>${t("invoices.col_month")}</th><th class="n">${t("invoices.col_landlord")}</th><th class="n">${t("invoices.col_owe")}</th><th>${t("invoices.col_status")}</th><th>${t("invoices.col_computed")}</th></tr>`;
   const err = url.searchParams.get("err") ? `<div class="banner danger">${t("invoices.bad_month")}</div>` : "";
@@ -328,7 +329,7 @@ async function listPage(env, user, url) {
       : `<form method="post" action="/invoices/${p}/recompute"><button class="btn primary" type="submit">${t("invoices.work_out", { month })}</button></form>`;
     const d = row ? loadLines(row) : null;
     lead = `<div class="card"><h2 style="margin:0 0 .3rem">${esc(periodLabel(p))}</h2>
-<p style="font-size:1.15rem;margin:.2rem 0">${t(leadKey, { month: periodLabel(p) })}</p>${bills ? `<p class="muted">${t("invoices.lead_bills", { amount: money(llMap.get(p).c) })}${d ? ` ${t("invoices.lead_total", { amount: money(d.due_total_cents) })}` : ""}</p>` : ""}
+<p style="font-size:1.15rem;margin:.2rem 0">${t(leadKey, { month: periodLabel(p) })}</p><p>${t(invoiceStage(row, bills).next, { since: row?.drafted_at ? nyTime(row.drafted_at) : "" })}</p>${bills ? `<p class="muted">${t("invoices.lead_bills", { amount: money(llMap.get(p).c) })}${d ? ` ${t("invoices.lead_total", { amount: money(d.due_total_cents) })}` : ""}</p>` : ""}
 ${stepList(done)}${act}</div>`;
   }
   const past = periods.slice(1);
@@ -355,16 +356,21 @@ async function detailPage(env, user, period) {
   const warn = d.recomputed_after ? `<div class="banner danger">${t(d.recomputed_after === "sent" ? "invoices.recomputed_sent" : "invoices.recomputed_drafted")}</div>` : "";
   const st = row.status;
   const btn = (to, key) => `<form method="post" action="/invoices/${period}/status" style="display:inline"><input type="hidden" name="status" value="${to}"><button class="btn small" type="submit">${t(key)}</button></form>`;
-  const meta = { mode: label("labels.invoice_mode", d.mode), computed: row.computed_at, drafted: row.drafted_at || "" };
+  const meta = { mode: label("labels.invoice_mode", d.mode), computed: nyTime(row.computed_at), drafted: row.drafted_at ? nyTime(row.drafted_at) : "" };
+  const stage = invoiceStage(row, 1);
   const copied = esc(JSON.stringify(plain("invoices.copied")));
   const confirmRecompute = st !== "computed" ? ` onsubmit="return confirm(${esc(JSON.stringify(plain("invoices.recompute_confirm", { status: INV_STATUS[st] || st })))})"` : "";
   return layout(periodLabel(period), `${back()}${warn}
 <h1>${esc(periodLabel(period))} ${statusBadge(st)}</h1>
-<p style="font-size:1.15rem;margin:.4rem 0">${t(invoiceStage(row, 1).lead, { month: periodLabel(period) })}</p>
+<p style="font-size:1.15rem;margin:.4rem 0">${t(stage.lead, { month: periodLabel(period) })}</p>
+<p>${t(stage.next, { since: row.drafted_at ? nyTime(row.drafted_at) : "" })}</p>
+${stepList(stage.done)}
 <p class="muted">${t(row.drafted_at ? "invoices.meta_drafted" : "invoices.meta", { ...meta, mode: raw(meta.mode) })}</p>
 <h2>${t("invoices.breakdown")}</h2>
+${table(`<tr><th>${t("invoices.col_member")}</th><th class="n">${t("invoices.col_due")}</th></tr>${members.map((m) => `<tr><td>${esc(m.name)}</td><td class="n"><b>${money(m.due_cents)}</b></td></tr>`).join("")}<tr><th>${t("common.total")}</th><th class="n">${money(d.due_total_cents)}</th></tr>`)}
+<details><summary>${t("invoices.every_column")}</summary>
 ${table(`<tr><th>${t("invoices.col_member")}</th><th class="n">${t("invoices.col_charge")}</th><th class="n">${t("invoices.col_credits")}</th><th class="n">${t("invoices.col_offsets")}</th><th class="n">${t("invoices.col_paid")}</th><th class="n">${t("invoices.col_carried")}</th><th class="n">${t("invoices.col_due")}</th></tr>${tbl}
-<tr><th>${t("common.total")}</th><th class="n">${money(d.charges_total_cents)}</th><th></th><th></th><th></th><th></th><th class="n">${money(d.due_total_cents)}</th></tr>`)}
+<tr><th>${t("common.total")}</th><th class="n">${money(d.charges_total_cents)}</th><th></th><th></th><th></th><th></th><th class="n">${money(d.due_total_cents)}</th></tr>`)}</details>
 <p class="muted">${t("invoices.summary", { rent: money(d.rent_cents), electricity: money(d.electricity_cents), fund: money(d.fund_covers_cents), flex: money(d.flex?.intake_cents || 0) })}</p>
 <h2>${t("invoices.landlord_heading")}</h2>${table(`<tr><th>${t("invoices.col_suite")}</th><th>${t("invoices.col_no")}</th><th>${t("invoices.col_line")}</th><th class="n">${t("invoices.col_amount")}</th></tr>${ll || `<tr><td colspan="4" class="muted">${t("invoices.landlord_empty")}</td></tr>`}`)}
 <h2>${t("invoices.credits_heading")}</h2>${credTbl}
@@ -375,9 +381,9 @@ ${row.html_body ? `<p class="muted">${t("invoices.gmail_version")}</p><div id="i
 <pre class="inv" id="inv">${esc(row.body)}</pre>
 <button class="btn small" type="button" onclick="navigator.clipboard.writeText(document.getElementById('inv').innerText).then(()=>{this.textContent=${copied}})">${t("invoices.copy")}</button>
 <a class="btn small" href="/invoices/${period}.json">${t("invoices.json")}</a>
-<h2>${t("invoices.actions")}</h2>
+<details><summary>${t("invoices.actions")}</summary><p class="muted">${t("invoices.actions_help")}</p>
 <form method="post" action="/invoices/${period}/recompute" style="display:inline"${confirmRecompute}><button class="btn small primary" type="submit">${t("invoices.recompute")}</button></form>
-${st === "computed" ? btn("drafted", "invoices.mark_drafted") : ""}${st !== "sent" ? btn("sent", "invoices.mark_sent") : ""}${st !== "computed" ? btn("computed", "invoices.reopen") : ""}
+${st === "computed" ? btn("drafted", "invoices.mark_drafted") : ""}${st !== "sent" ? btn("sent", "invoices.mark_sent") : ""}${st !== "computed" ? btn("computed", "invoices.reopen") : ""}</details>
 <h2>${t("invoices.note_heading")}</h2>
 <form method="post" action="/invoices/${period}/note"><textarea name="note" maxlength="2000" placeholder="${attr("invoices.note_placeholder")}">${esc(row.note || "")}</textarea><button class="btn small" type="submit">${t(st === "computed" ? "invoices.save_note_recompute" : "invoices.save_note")}</button></form>`, user);
 }
