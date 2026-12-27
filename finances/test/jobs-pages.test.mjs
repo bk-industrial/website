@@ -149,3 +149,19 @@ test("member home lists credits booked from the sheet when there are few form ex
   const html = await (await expenses(env, get("/me"), memberA)).text();
   assert.match(html, /Test Hardware.*\$42.*credited to November 2026/);
 });
+
+test("invoice pages say what comes next, and an admin previewing a member is told so", async () => {
+  const env = await setup();
+  await storeInvoice(env, P);
+  await invoices(env, post(`/invoices/${P}/status`, { status: "drafted" }));
+  for (const path of ["/invoices", `/invoices/${P}`]) {
+    const html = await (await invoices(env, get(path))).text();
+    assert.match(html, /With Jesse since [A-Z][a-z]{2} \d{1,2}, \d{4}/, path);
+    assert.doesNotMatch(html, /\d{4}-\d\d-\d\dT\d\d:\d\d/, `${path} shows no raw timestamps`);
+  }
+  const detail = await (await invoices(env, get(`/invoices/${P}`))).text();
+  assert.ok(detail.indexOf("Approved") < detail.indexOf("<details><summary>Charges, credits"), "steps before the wide table");
+  assert.match(detail, /<details><summary>Actions<\/summary>/);
+  const preview = await (await expenses(env, get("/me?member=1"), { email: "admin@example.com", role: "admin" })).text();
+  assert.match(preview, /page as they see it/);
+});

@@ -281,7 +281,7 @@ export async function overviewPage(env, user, url, today = nyDate()) {
     const late = today > `${m}-05`;
     const shown = split.open.slice(0, 5).map((r) => `<li>${esc(r.member.name)}: ${cash(r.left)}${r.status === "unverified" ? ` <span class="muted">${H("no_record")}</span>` : ""}</li>`).join("");
     const more = split.open.length > 5 ? `<li class="muted">${H("and_more", { count: split.open.length - 5 })}</li>` : "";
-    cards.push(todo(`<p><b>${H(late ? "unpaid_late" : "unpaid", { count: split.open.length })}</b></p><ul class="plain">${shown}${more}</ul>`, `/dues?m=${m}`, "home.unpaid_go", late ? "danger" : ""));
+    cards.push(todo(`<p><b>${H(late ? "unpaid_late" : "unpaid", { count: split.open.length })}</b> ${H("still_out", { amount: cash(split.out) })}</p><ul class="plain">${shown}${more}</ul>`, `/dues?m=${m}`, "home.unpaid_go", late ? "danger" : ""));
   }
   if (inv && (inv.status === "computed" || inv.status === "drafted")) {
     cards.push(todo(`<p><b>${H(inv.status === "computed" ? "invoice_ready" : "invoice_with_jesse", { month: periodLabel(next) })}</b></p>`, `/invoices/${next}`, "home.invoice_go"));
@@ -365,7 +365,7 @@ ${table(`${head(cols)}<tbody>${tr || emptyRow(6, t("deposits.empty"))}</tbody>`)
 // ---------- Sheet check ----------
 export async function comparePage(env, user, url) {
   const d = await loadData(env);
-  const snap = d.syncedAt ? `<p class="muted">${t("compare.snapshot", { at: d.syncedAt })}</p>` : `<div class="banner">${t("compare.no_snapshot", { link: pageLink("/import", "nav.import") })}</div>`;
+  const snap = d.syncedAt ? `<p class="muted">${t("compare.snapshot", { at: nyTime(d.syncedAt) })}</p>` : `<div class="banner">${t("compare.no_snapshot", { link: pageLink("/import", "nav.import") })}</div>`;
   const m = url.searchParams.get("m");
   if (!validPeriod(m)) {
     const rows = periodsWithData(d).reverse().map((p) => {
@@ -377,11 +377,16 @@ export async function comparePage(env, user, url) {
     return page("compare.title", `${backToMore()}<h1>${t("compare.title")}</h1><p class="lead">${t("compare.lead")}</p>${snap}${table(`${head(cols)}<tbody>${rows || emptyRow(5, t("compare.empty"))}</tbody>`)}`, user);
   }
   const c = compareFor(d, m);
-  const section = (key, list) => `<h2>${t(key)}</h2>${list.length ? table(`${head([[""], ["compare.col_dashboard", "n"], ["compare.col_sheet", "n"], [""]])}<tbody>${list.sort((a, b) => (a.state === "agree") - (b.state === "agree") || a.label.localeCompare(b.label)).map((i) => `<tr><td>${esc(i.label)}</td>${n(i.ledger)}${n(i.sheet)}<td>${cmpBadge(i.state)}${i.state === "differ" ? ` <span class="muted">${t("compare.off_by", { amount: money(Math.abs(i.ledger - i.sheet)) })}</span>` : ""}</td></tr>`).join("")}</tbody>`) : `<p class="muted">${t("compare.nothing")}</p>`}`;
+  const rowOf = (i) => `<tr><td>${esc(i.label)}</td>${n(i.ledger)}${n(i.sheet)}<td>${cmpBadge(i.state)}${i.state === "differ" ? ` <span class="muted">${t("compare.off_by", { amount: money(Math.abs(i.ledger - i.sheet)) })}</span>` : ""}</td></tr>`;
+  const section = (key, list) => `<h3>${t(key)}</h3>${list.length ? table(`${head([[""], ["compare.col_dashboard", "n"], ["compare.col_sheet", "n"], [""]])}<tbody>${list.slice().sort((a, b) => (a.state === "agree") - (b.state === "agree") || a.label.localeCompare(b.label)).map(rowOf).join("")}</tbody>`) : `<p class="muted">${t("compare.nothing")}</p>`}`;
+  // What a person came here for: the lines that don't agree, first. Everything else is folded.
+  const all = [...c.items.dues, ...c.items.invoices, ...c.items.payments, ...c.items.deposits];
+  const problems = all.filter((i) => i.state !== "agree").sort((a, b) => (a.state !== "differ") - (b.state !== "differ") || Math.abs((b.ledger || 0) - (b.sheet || 0)) - Math.abs((a.ledger || 0) - (a.sheet || 0)));
   const body = `${backToMore()}<h1>${t("compare.heading", { month: periodLabel(m) })}</h1>${monthNav("/compare", m)}<p class="back"><a href="/compare">${t("compare.all_months")}</a></p>${snap}
 ${c.sheetHasPeriod ? "" : `<div class="banner">${t("compare.sheet_empty")}</div>`}
 <div class="tiles">${tile(esc(CMP.agree), String(c.counts.agree), "", "ok")}${tile(esc(CMP.differ), String(c.counts.differ), "", c.counts.differ ? "bad" : "")}${tile(esc(CMP.only_sheet), String(c.counts.only_sheet), "", c.counts.only_sheet ? "warn" : "")}${tile(esc(CMP.only_dash), String(c.counts.only_dash), "", c.counts.only_dash ? "warn" : "")}</div>
-${section("compare.dues", c.items.dues)}${section("compare.bills", c.items.invoices)}${section("compare.paid", c.items.payments)}${section("compare.deposits", c.items.deposits)}`;
+${problems.length ? `<h2>${t("compare.problems", { count: problems.length })}</h2>${table(`${head([[""], ["compare.col_dashboard", "n"], ["compare.col_sheet", "n"], [""]])}<tbody>${problems.map(rowOf).join("")}</tbody>`)}` : `<p>${badge(t("compare.no_problems"), "ok")}</p>`}
+<details><summary>${t("compare.every_line", { count: all.length })}</summary>${section("compare.dues", c.items.dues)}${section("compare.bills", c.items.invoices)}${section("compare.paid", c.items.payments)}${section("compare.deposits", c.items.deposits)}</details>`;
   return page("compare.title", body, user);
 }
 
@@ -472,10 +477,12 @@ ${last ? `<p class="muted">${F("balance_after", { month: periodLabel(last.period
 <dt><a href="/expenses">${F("shop")}</a></dt><dd>${cash(shop)}<small>${F("shop_sub", { credits: cash(f.memberCredits), purchases: cash(f.shopPurchases) })}</small></dd></dl>
 <h2><label for="copy" style="margin:0">${F("copy")}</label></h2>
 <textarea id="copy" class="copy" readonly>${esc(copy)}</textarea>
+<button class="btn primary" type="button" onclick="navigator.clipboard.writeText(document.getElementById('copy').value).then(()=>{this.textContent=${esc(JSON.stringify(plain("fund.copied")))}})">${F("copy_button")}</button>
 <details><summary>${F("by_month")}</summary>
 ${table(`${head(cols)}<tbody>${tr || emptyRow(8, F("empty"))}${op ? `<tr class="muted"><td>${F("opening", { date: op.as_of })}</td><td colspan="6"></td>${n(op.cents)}</tr>` : ""}</tbody>`)}</details>
 <h2>${F("vs_sheet")}</h2>
-<p>${last && rows.some((x) => x.sheetHas) ? F("sheet_line", { amount: cash(last.sheetRunning) }) : F("sheet_none")}</p><p class="back"><a href="/compare">${F("sheet_link")}</a></p>
+<p>${last && rows.some((x) => x.sheetHas) ? (last.sheetRunning === last.running ? F("sheet_line", { amount: cash(last.sheetRunning) })
+    : F(last.sheetRunning > last.running ? "sheet_more" : "sheet_less", { amount: cash(last.sheetRunning), gap: cash(Math.abs(last.sheetRunning - last.running)) })) : F("sheet_none")}</p><p class="back"><a href="/compare">${F("sheet_link")}</a></p>
 ${why ? `<details><summary>${F("why")}</summary><ul>${why}</ul></details>` : `<p>${badge(F("all_agree"), "ok")}</p>`}
 <details><summary>${F("how")}</summary><p class="muted">${F("help")}</p><p class="muted">${F("terms")}${op && op.note ? " " + F("opening_note", { note: op.note }) : ""}</p></details>`;
   return page("fund.title", body, user, "/more", false);

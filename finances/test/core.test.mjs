@@ -315,9 +315,11 @@ test("admin pages render, escape names, and show personal money separately", asy
   assert.match(dues, /Gabe personal/); // personal-account flag still shows to admins
   assert.match(dues, /\$0\.50/);
   const cmp = await (await call(env, "/compare?m=2026-11", { cookie })).text();
-  assert.match(cmp, /Sheet snapshot from 2026-12-20T10:00:00Z/);
+  assert.match(cmp, /Sheet snapshot from Dec 20, 2026, 5:00 AM/);
   assert.match(cmp, /Only in sheet/);
   assert.match(cmp, /Dues by member/); // per-member checks against the sheet live here, not on Dues
+  assert.match(cmp, /lines? (doesn|don)&#39;t match|lines? (doesn|don)'t match/);
+  assert.ok(cmp.search(/t match</) < cmp.indexOf("<details><summary>All "), "lines that don't match come before the folded list");
   assert.equal((await call(env, "/ledger/99999", { cookie })).status, 404);
 });
 
