@@ -474,7 +474,7 @@ export async function fundPage(env, user, url, today = nyDate()) {
     return `<li><b>${esc(periodLabel(x.period))}</b>: ${items.join(" ")}</li>`;
   }).join("");
   const bf = await boardFacts(env, d, m, f, last ? last.running : 0);
-  const board = boardSection(bf, last ? last.running : 0, m);
+  const board = boardSection(bf, last ? last.running : 0, m, reconciling);
   const copy = [
     !last ? "" : reconciling ? plain("fund.copy_reconciling", { app: cash(last.running), sheet: cash(last.sheetRunning), month: periodLabel(last.period) })
       : plain("fund.copy_balance", { amount: cash(last.running), month: periodLabel(last.period) }),

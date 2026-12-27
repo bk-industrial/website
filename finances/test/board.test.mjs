@@ -34,6 +34,7 @@ test("Board update shows the reserve in months of rent, flex cover, who's paused
   assert.match(html, /No reserve goal is set yet\./);
   assert.match(html, /1 of 2 active flex members paid this month\. Flex members on pause: 1\./);
   assert.match(html, /Paused: Flex P/);
+  assert.match(html, /Their \$300 (covered the .* to spare|fell .* short of the .*)\./);
   assert.match(html, /Flex B owes \$150 for January 2027, less than a full month\./);
   assert.match(html, /\$25 in 1 approved expense, coming off January 2027 dues\./);
   assert.equal((await post("/fund/reserve", "months=3&note=Board%2C+three+months+of+rent", cookie)).status, 303);
