@@ -253,7 +253,7 @@ label.check{display:flex;align-items:center;gap:.6rem;min-height:44px}label.chec
 a.tile{display:block;color:inherit;text-decoration:none}a.tile:hover{outline:2px solid var(--signal)}
 input[type=date],input[type=month],input[type=search]{width:100%;min-height:44px;font:inherit;padding:.55rem;border:2px solid var(--ink);background:#fffdf8;color:var(--ink);border-radius:0}
 form.inline{display:flex;flex-wrap:wrap;gap:.5rem;align-items:flex-end;margin:.5rem 0}form.inline label{margin:0;font-size:.85rem}form.inline select,form.inline input{width:auto}
-@media (min-width:700px){.btn{display:inline-flex;width:auto;min-width:14rem;min-height:52px;padding:.7rem 1.6rem}}
+@media (min-width:700px){.btn{display:inline-flex;width:auto;min-width:14rem;min-height:52px;padding:.7rem 1.6rem}.btn.small,.btn.pick{min-width:0;min-height:44px;padding:.4rem .8rem}}
 @media (max-width:600px){h1{font-size:1.6rem}.row2{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}table.t a{display:inline-flex;align-items:center;min-height:44px}.decide .btn.small{width:100%;margin:.4rem 0}form.inline label{flex:1 1 100%}form.inline select,form.inline input{width:100%}}
 `;
 
