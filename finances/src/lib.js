@@ -23,6 +23,12 @@ export function money(cents) {
   const s = (Math.abs(n) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return (n < 0 ? "-$" : "$") + s;
 }
+// cents -> "$750" when whole, "$669.01" when not. For sentences people read (the redesign's rule).
+export function cash(cents) {
+  if (cents === null || cents === undefined || cents === "") return "";
+  const n = Number(cents);
+  return n % 100 === 0 ? (n < 0 ? "-$" : "$") + (Math.abs(n) / 100).toLocaleString("en-US") : money(n);
+}
 // "1,234.56" | "$750" | 750 -> cents; null when unreadable
 export function toCents(v) {
   if (v === null || v === undefined || v === "") return null;
@@ -207,6 +213,30 @@ table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums;whi
 .ok{background:#d9f2d9}.warn{background:#fff1c2}.bad{background:#ffd6d6}.info{background:#e3ecff}.mute{background:#eee}
 nav.sub{display:flex;flex-wrap:wrap;gap:0 .9rem;margin:.5rem 0 1rem}
 nav.sub a,.monthnav a,p.back a{display:inline-flex;align-items:center;min-height:44px}
+nav.sub.main{flex-wrap:nowrap;justify-content:space-between;gap:.4rem;border-bottom:1px solid var(--ink);margin-bottom:1.2rem}
+nav.sub.main a{text-decoration:none;padding:0 .1rem;border-bottom:4px solid transparent}
+nav.sub a[aria-current=page]{color:var(--signal-dark);border-bottom:4px solid var(--signal);text-decoration:none}
+p.lead{font-size:1.15rem;margin:.2rem 0 1rem}
+.big{font-size:2.6rem;font-weight:700;line-height:1.1;margin:.4rem 0 .2rem;overflow-wrap:anywhere}
+.todo{border-left-width:.5rem}.todo.quiet{border-color:#999;border-left-color:#999;background:transparent}
+.todo p{margin:.2rem 0}.todo .btn{margin:.6rem 0 .1rem;min-height:48px;font-size:1rem}
+ul.plain{list-style:none;padding:0;margin:.3rem 0}ul.plain li{padding:.15rem 0}
+ul.rows{list-style:none;padding:0;margin:.4rem 0 1rem;border-top:1px solid var(--ink)}
+ul.rows li{border-bottom:1px solid var(--ink);padding:.6rem .1rem}
+ul.rows .line{display:flex;justify-content:space-between;align-items:baseline;gap:.6rem}
+ul.rows .line a{display:inline-flex;align-items:center;min-height:44px;font-weight:700}
+ul.rows .amt{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:700}
+ul.rows .meta{color:var(--muted);font-size:.88rem}
+dl.nums{display:grid;grid-template-columns:1fr auto;gap:.3rem 1rem;margin:.4rem 0 1rem;border-top:1px solid var(--ink);padding-top:.5rem}
+dl.nums dt{margin:0}dl.nums dt a,ul.rows .meta a{display:inline-flex;align-items:center;min-height:44px}dl.nums dd{margin:0;text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+dl.nums dd small{display:block;font-weight:400;color:var(--muted)}
+textarea.copy{min-height:9rem;font-size:.95rem}
+ul.more{list-style:none;padding:0;margin:0;border-top:1px solid var(--ink)}
+ul.more li{border-bottom:1px solid var(--ink)}
+ul.more a{display:block;padding:.8rem .2rem;min-height:56px;text-decoration:none}
+ul.more a b{display:block;text-decoration:underline;text-decoration-color:var(--signal);text-underline-offset:3px}
+ul.more a span{color:var(--muted);font-size:.9rem}
+summary{min-height:44px}
 .monthnav{display:flex;flex-wrap:wrap;align-items:center;gap:0 1rem}
 pre.inv{white-space:pre-wrap;border:1px solid #ccc;padding:.7rem;background:#fff;font-size:.85rem}
 body.wide .wrap{width:min(100% - 2rem,72rem)}
@@ -229,18 +259,21 @@ export function table(inner, cls = "t") {
   return `<div class="scroll"><table class="${cls}">${inner}</table></div>`;
 }
 
+// Admin nav: five jobs (redesign, Dec 27 2026). Pages under More mark More as current.
+export const ADMIN_NAV = [["/", "nav.home"], ["/dues", "nav.dues"], ["/expenses", "nav.expenses"], ["/invoices", "nav.invoices"], ["/more", "nav.more"]];
+const MEMBER_NAV = [["/me", "nav.my_balance"], ["/me/expenses", "nav.my_expenses"]];
+
+// opts.nav: the path of the nav item to mark as the current page ("/", "/dues", "/more"...).
 export function layout(title, body, user, opts = {}) {
-  const link = (href, key) => `<a href="${href}">${t(key)}</a>`;
-  const adminNav = [["/", "nav.overview"], ["/dues", "nav.dues"], ["/landlord", "nav.landlord"], ["/deposits", "nav.deposits"], ["/fund", "nav.fund"], ["/expenses", "nav.expenses"], ["/invoices", "nav.invoices"], ["/compare", "nav.compare"], ["/ledger", "nav.ledger"], ["/members", "nav.members"], ["/import", "nav.import"], ["/admin", "nav.admin"]];
-  const memberNav = [["/me", "nav.my_balance"], ["/me/expenses", "nav.my_expenses"]];
-  const nav = !user ? "" : (user.role === "admin" ? adminNav : memberNav).map(([h, k]) => link(h, k)).join("");
+  const link = (href, key) => `<a href="${href}"${opts.nav === href ? ' aria-current="page"' : ""}>${t(key)}</a>`;
+  const nav = !user ? "" : (user.role === "admin" ? ADMIN_NAV : MEMBER_NAV).map(([h, k]) => link(h, k)).join("");
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${t("app.page_title", { title })}</title><meta name="robots" content="noindex,nofollow">
 <link rel="icon" href="https://bkindustrial.art/images/favicon.png">
 <style>${CSS}</style></head><body${opts.wide ? ' class="wide"' : ""}>
 <header class="top"><div class="wrap"><a class="brand" href="/"><span class="mark">${t("app.mark")}</span><span><b>${t("app.name")}</b><small>${t("app.org")}</small></span></a>
 ${user ? `<form method="post" action="/logout" style="display:inline"><button class="btn small" type="submit">${t("app.sign_out")}</button></form>` : ""}</div></header>
-<main class="wrap">${user ? `<nav class="sub" aria-label="${attr("nav.label")}">${nav}</nav>` : ""}${body}</main>
+<main class="wrap">${user ? `<nav class="sub${user && user.role === "admin" ? " main" : ""}" aria-label="${attr("nav.label")}">${nav}</nav>` : ""}${body}</main>
 ${user ? `<footer class="bottom"><div class="wrap">${t("app.signed_in_as", { email: user.email })}</div></footer>` : ""}
 </body></html>`;
   return new Response(html, {

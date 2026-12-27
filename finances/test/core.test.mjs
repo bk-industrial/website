@@ -306,17 +306,19 @@ test("admin pages render, escape names, and show personal money separately", asy
     assert.match(res.headers.get("cache-control"), /no-store/);
   }
   const ov = await (await call(env, "/?m=2026-11", { cookie })).text();
-  assert.match(ov, /Received \(Gabe's personal\)/);
-  assert.match(ov, /\$0\.50/); // personal dues shown on their own
-  assert.match(ov, /\$5,300\.00 from personal/);
-  assert.match(ov, /Sheet check/);
+  assert.match(ov, /<h1>November 2026<\/h1>/);
+  assert.match(ov, /Rent is paid\./);
+  assert.match(ov, /What needs you/);
+  assert.match(ov, /line(s)? differ(s)? from the sheet this month/);
   const dues = await (await call(env, "/dues?m=2026-11", { cookie })).text();
-  assert.match(dues, /Unverified \(ACH\)/);
-  assert.match(dues, /Missing/);
-  assert.match(dues, /Gabe personal/);
+  assert.match(dues, /No record yet \(pays by bank transfer\)/); // direct ACH with nothing seen
+  assert.match(dues, /Gabe personal/); // personal-account flag still shows to admins
+  assert.match(dues, /\$0\.50/);
   const cmp = await (await call(env, "/compare?m=2026-11", { cookie })).text();
   assert.match(cmp, /Sheet snapshot from 2026-12-20T10:00:00Z/);
   assert.match(cmp, /Only in sheet/);
+  assert.match(cmp, /Dues by member vs the sheet/); // the Sheet column moved here from Dues
+  assert.match(cmp, /Matches the sheet|Doesn&#39;t match the sheet/);
   assert.equal((await call(env, "/ledger/99999", { cookie })).status, 404);
 });
 
@@ -421,7 +423,7 @@ test("sign-in mail: sent from the mail. subdomain; a refused send shows on /admi
   assert.match(admin, /Email that didn&#39;t go out|Email that didn't go out/);
   assert.match(admin, /E_RECIPIENT_PLAN_RESTRICTED/);
   const home = await (await call(env, "/", { cookie })).text();
-  assert.match(home, /Emails not sent/);
+  assert.match(home, /1 email didn't go out in the last 30 days\./);
 });
 
 test("under the shop's address: links get /finances, old address forwards, cookie stays on /finances", async () => {
@@ -449,4 +451,82 @@ test("under the shop's address: links get /finances, old address forwards, cooki
   // anything else on the shop's address is not ours
   const other = await worker.fetch(new Request("https://shop.bkindustrial.art/financesx"), env, { waitUntil() {} });
   assert.equal(other.status, 404);
+});
+
+// ---------------------------------------------------------------- redesign (Dec 27 2026): pages built around jobs
+test("Home shows only what needs you, with names and the next act", async () => {
+  const { env } = await setup();
+  await applyImport(env, { members: [{ name: "Test Owner", type: "full", dues: 750, pays_by: "none", status: "active" }], expected: [{ member: "Test Owner", period: "2026-11", amount: 750 }] }, "test");
+  await env.DB.prepare("INSERT INTO expenses (submitted_via, vendor, cents, status) VALUES ('upload', 'Glue shop', 1200, 'review')").run();
+  await env.DB.prepare("INSERT INTO member_invoices (period, subject, body, lines_json, computed_at, status) VALUES ('2026-12', 's', 'b', '{}', '2026-11-25T00:00:00Z', 'computed')").run();
+  await env.DB.prepare("INSERT INTO mail_failures (at, to_addr, subject, code) VALUES (?, 'x@example.com', 's', 'E')").bind(new Date().toISOString()).run();
+  await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('last_backup_at', ?)").bind(new Date(Date.now() - 3 * 864e5).toISOString()).run();
+  const cookie = await signIn(env, "admin@example.com");
+  let home = await (await call(env, "/?m=2026-11", { cookie })).text();
+  assert.match(home, /<a href="\/finances\/" aria-current="page">Home<\/a>/);
+  assert.match(home, /1 of 3 members have paid\. Rent is paid\./, "Gabe's own share isn't counted");
+  assert.match(home, /1 expense is waiting for your review\./);
+  assert.match(home, /2 members haven't paid, and it's past the 5th\./);
+  assert.match(home, /Test Member D: \$500/);
+  assert.match(home, /Test Member B: \$400 <span class="muted">no record yet/);
+  assert.doesNotMatch(home, /Test Owner:/);
+  assert.match(home, /The December 2026 invoice is ready to send to Jesse\./);
+  assert.match(home, /href="\/finances\/invoices\/2026-12"/);
+  assert.match(home, /1 email didn't go out in the last 30 days\./);
+  assert.match(home, /The last backup was .*It's late\./);
+  assert.match(home, /1 deposit needs a check\./);
+  assert.match(home, /lines differ from the sheet this month/);
+  assert.ok(home.indexOf("waiting for your review") < home.indexOf("differ from the sheet"), "the sheet card comes last");
+  assert.match(home, /Dues in<\/a><\/dt><dd>\$750\.50<small>of \$1,650/);
+  await env.DB.prepare("UPDATE member_invoices SET status = 'drafted' WHERE period = '2026-12'").run();
+  home = await (await call(env, "/?m=2026-11", { cookie })).text();
+  assert.match(home, /The December 2026 invoice is with Jesse for approval\./);
+  await env.DB.prepare("UPDATE member_invoices SET status = 'sent' WHERE period = '2026-12'").run();
+  assert.doesNotMatch(await (await call(env, "/?m=2026-11", { cookie })).text(), /December 2026 invoice/);
+
+  const quiet = makeEnv(SCHEMA);
+  await quiet.DB.prepare("INSERT INTO admin_emails (email) VALUES (?)").bind("admin@example.com").run();
+  const c2 = await signIn(quiet, "admin@example.com");
+  assert.match(await (await call(quiet, "/", { cookie: c2 })).text(), /Nothing needs you right now\./);
+});
+
+test("Dues lists who hasn't paid first; paid and paused fold away; the sheet check moved to /compare", async () => {
+  const { env } = await setup();
+  await applyImport(env, { members: [{ name: "Test Owner", type: "full", dues: 750, pays_by: "none", status: "active" }, { name: "Test Pause", type: "flex", dues: 300, pays_by: "amex_zelle", status: "paused" }],
+    expected: [{ member: "Test Owner", period: "2026-11", amount: 750 }, { member: "Test Pause", period: "2026-11", amount: 0 }] }, "test");
+  const cookie = await signIn(env, "admin@example.com");
+  const html = await (await call(env, "/dues?m=2026-11", { cookie })).text();
+  assert.match(html, /aria-current="page">Dues</);
+  assert.match(html, /1 of 3 paid\. \$900 still out\./);
+  const at = (s) => { const i = html.indexOf(s); assert.ok(i >= 0, s); return i; };
+  assert.ok(at("Not paid yet") < at("Test Member D") && at("Test Member D") < at("<summary>Paid (1)</summary>") && at("<summary>Paid (1)</summary>") < at("Test Member A"));
+  assert.ok(at("Test Member D") < at("Test Member B"), "missing before no record yet");
+  assert.match(html, /<summary>Paused \(1\)<\/summary>/);
+  assert.match(html, /Not counted: Test Owner, Gabe's own share\./);
+  assert.doesNotMatch(html, /Matches the sheet/);
+  assert.match(html, /href="\/finances\/compare\?m=2026-11"/);
+});
+
+test("More lists the pages that aren't weekly jobs; members can't open it", async () => {
+  const { env } = await setup();
+  const cookie = await signIn(env, "admin@example.com");
+  const more = await call(env, "/more", { cookie });
+  assert.equal(more.status, 200);
+  const html = await more.text();
+  assert.match(html, /<a href="\/finances\/more" aria-current="page">More<\/a>/);
+  for (const p of ["fund", "landlord", "deposits", "compare", "members", "ledger", "import", "admin"]) assert.match(html, new RegExp(`<li><a href="/finances/${p}"><b>`), p);
+  assert.match(html, /Board update/);
+  assert.match(html, /Admin and records/);
+  const nav = html.slice(html.indexOf("<nav"), html.indexOf("</nav>"));
+  assert.equal((nav.match(/<a /g) || []).length, 5, "five items in the admin nav");
+  for (const p of ["/landlord", "/deposits", "/ledger", "/members", "/import", "/admin", "/compare", "/fund"]) {
+    const page = await (await call(env, p, { cookie })).text();
+    assert.match(page, /<p class="back"><a href="\/finances\/more">← More<\/a><\/p>/, p);
+  }
+  const member = await signIn(env, "a@example.com");
+  const r = await call(env, "/more", { cookie: member });
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get("location"), "/finances/me");
+  const me = await (await call(env, "/me", { cookie: member })).text();
+  assert.doesNotMatch(me, /href="\/finances\/more"/);
 });

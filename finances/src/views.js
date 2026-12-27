@@ -1,8 +1,8 @@
-// Admin dashboard pages (read-only views): Overview, Dues, Landlord, Deposits, Sheet check, Fund.
+// Admin dashboard pages (read-only views): Home, Dues, Board update (Fund), More, Landlord, Deposits, Sheet check.
+// Redesign (Dec 27 2026): each page opens with one sentence for its job, then the next act, then the rows.
 // Data is loaded once per request and the numbers are worked out in plain functions (easy to test).
 // Every word on these pages comes from text.json (see text.js).
-import { esc, money, layout, addMonths, periodLabel, validPeriod, nyDate, table } from "./lib.js";
-import { memberBalance } from "./expenses.js";
+import { esc, money, cash, layout, addMonths, periodLabel, validPeriod, nyDate, nyTime, table } from "./lib.js";
 import { t, plain, tGroup, raw } from "./text.js";
 
 // ---------- labels ----------
@@ -102,7 +102,7 @@ export function duesFor(d, period, today = nyDate()) {
     const p = pay.filter((x) => x.member_id === m.id);
     if (m.status === "left" && !p.length && !(e && e.cents)) continue; // former members with nothing this month
     const cr = credits.filter((x) => x.member_id === m.id);
-    const cash = sum(p.filter((x) => x.kind === "dues"));
+    const cashIn = sum(p.filter((x) => x.kind === "dues"));
     const received = sum(p) + sum(cr);
     const duesOnly = p.filter((x) => x.kind === "dues").map((x) => x.txn_date).sort();
     const sheetRows = sheetDues.filter((r) => r.member_id === m.id);
@@ -112,7 +112,7 @@ export function duesFor(d, period, today = nyDate()) {
       credits: sum(cr), business: sum(p.filter((x) => !x.personal)), personal: sum(p.filter((x) => x.personal)), payments: p,
       status: duesStatus({ expected: e ? e.cents : null, received, lastDuesDate: duesOnly[duesOnly.length - 1], paysBy: m.pays_by, period, today }),
       inferred: p.some((x) => x.confidence === "inferred"), unverified: p.some((x) => x.confidence === "unverified"),
-      sheet, sheetOk: sheet === null ? null : sheet === cash,
+      cashDues: cashIn, sheet, sheetOk: sheet === null ? null : sheet === cashIn,
     });
   }
   const unmatched = pay.filter((p) => !p.member_id);
@@ -217,92 +217,123 @@ function tile(label, value, sub = "", cls = "", href = "") {
   const inner = `<small>${label}</small><b>${value}</b>${sub ? `<small>${sub}</small>` : ""}`;
   return href ? `<a class="tile ${cls}" href="${esc(href)}">${inner}</a>` : `<div class="tile ${cls}">${inner}</div>`;
 }
-const page = (titleKey, body, user, vars) => layout(plain(titleKey, vars), body, user, { wide: true });
+const page = (titleKey, body, user, nav = "/more", wide = true) => layout(plain(titleKey), body, user, { wide, nav });
+// "← More" on the pages that live under More.
+export const backToMore = () => `<p class="back"><a href="/more">${t("common.back_to", { page: plain("more.title") })}</a></p>`;
 
-// ---------- Overview ----------
-export async function overviewPage(env, user, url) {
-  const d = await loadData(env);
-  const m = pickPeriod(url, d);
-  const dues = duesFor(d, m);
-  const land = landlordFor(d).find((x) => x.period === m) || { invoiced: 0, paid: 0, paidPersonal: 0, balance: 0, late: [] };
-  const dep = depositsFor(d);
-  const cmp = compareFor(d, m);
-  const review = await env.DB.prepare("SELECT COUNT(*) AS n FROM expenses WHERE status = 'review'").first();
-  let mailFails = 0;
-  try { mailFails = (await env.DB.prepare("SELECT COUNT(*) AS n FROM mail_failures WHERE at > ?").bind(new Date(Date.now() - 7 * 864e5).toISOString()).first()).n; } catch { mailFails = 0; }
-  const owed = await creditsOwed(env, d, m);
-  const tt = dues.totals;
-  const landSub = [
-    land.paidPersonal ? t("overview.landlord_personal", { amount: money(land.paidPersonal) }) : "",
-    land.balance > 0 ? t("overview.landlord_unpaid", { amount: money(land.balance) }) : land.balance < 0 ? t("overview.landlord_overpaid", { amount: money(-land.balance) }) : t("overview.landlord_settled"),
-  ].filter(Boolean).join(" · ");
-  const toCheck = dep.rows.filter((r) => r.flags.some((f) => f[1] !== "mute")).length;
-  const differ = cmp.counts.differ + cmp.counts.only_sheet + cmp.counts.only_dash;
-  const f = fundFor(d, m);
-  const waiting = review ? review.n : 0;
-  const tiles = [
-    tile(t("overview.expected"), money(tt.expected), t("overview.members", { count: dues.rows.filter((r) => r.expected > 0).length }), "", `/dues?m=${m}`),
-    tile(t("overview.received_business"), money(tt.business), tt.offsets ? t("overview.includes_offsets", { amount: money(tt.offsets) }) : "", "", `/dues?m=${m}`),
-    tile(t("overview.received_personal"), money(tt.personal), t("overview.reconciled_separately"), tt.personal ? "info" : "", `/ledger?m=${m}&kind=dues`),
-    tile(t("overview.missing"), money(tt.missing), t("overview.missing_members", { count: tt.missingCount }), tt.missingCount ? "bad" : "ok", `/dues?m=${m}`),
-    tile(t("overview.unverified"), money(tt.unverified), t("overview.unverified_members", { count: tt.unverifiedCount }), tt.unverifiedCount ? "info" : "", `/dues?m=${m}`),
-    tile(t("overview.landlord"), t("overview.billed_paid", { billed: money(land.invoiced), paid: money(land.paid) }), landSub, land.balance > 0 ? "warn" : "", "/landlord"),
-    tile(t("overview.deposits_held"), money(dep.held), t("overview.to_check", { count: toCheck }), toCheck ? "warn" : "", "/deposits"),
-    tile(t("overview.fund"), money(f.net), t("overview.fund_sub", { in: money(f.flexIn), out: money(f.out) }), f.net < 0 ? "bad" : "ok", "/fund"),
-    tile(t("overview.owed_to_members"), owed === null ? "" : money(owed.cents), owed === null ? "" : t("overview.credits", { count: owed.count }), owed && owed.cents ? "warn" : "", "/expenses"),
-    ...(mailFails ? [tile(t("overview.mail_failed"), String(mailFails), t("overview.mail_failed_sub"), "bad", "/admin")] : []),
-    tile(t("overview.to_review"), String(waiting), "", waiting ? "warn" : "ok", "/expenses"),
-    tile(t("overview.sheet"), t("overview.sheet_value", { agree: cmp.counts.agree, differ }), cmp.sheetHasPeriod ? (d.syncedAt ? t("overview.sheet_from", { date: d.syncedAt.slice(0, 10) }) : "") : t("overview.sheet_empty"), cmp.counts.differ ? "bad" : cmp.counts.only_sheet + cmp.counts.only_dash ? "warn" : "ok", `/compare?m=${m}`),
-  ];
-  const rows = periodsWithData(d).reverse().map((p) => {
-    const du = duesFor(d, p), la = landlordFor(d).find((x) => x.period === p) || { invoiced: 0, paid: 0 }, c = compareFor(d, p);
-    const diff = c.counts.differ + c.counts.only_sheet + c.counts.only_dash;
-    const state = c.total ? (diff ? badge(t("overview.differ_count", { count: diff }), c.counts.differ ? "bad" : "warn") : badge(t("overview.all_agree"), "ok")) : badge(t("overview.nothing_to_compare"), "mute");
-    return `<tr${p === m ? ' class="warn"' : ""}><td><a href="/?m=${p}">${esc(periodLabel(p))}</a></td>${n(du.totals.expected)}${n(du.totals.business)}${n(du.totals.personal)}<td class="n">${du.totals.missing ? `<a href="/dues?m=${p}">${money(du.totals.missing)}</a>` : ""}</td>${n(la.invoiced)}${n(la.paid)}<td><a href="/compare?m=${p}">${state}</a></td></tr>`;
-  }).join("");
-  const cols = [["overview.col_month"], ["overview.col_expected", "n"], ["overview.col_received_business", "n"], ["overview.col_received_personal", "n"], ["overview.col_missing", "n"], ["overview.col_landlord_billed", "n"], ["overview.col_landlord_paid", "n"], ["overview.col_sheet"]];
-  const body = `<h1>${esc(periodLabel(m))}</h1>${monthNav("/", m)}
-<div class="tiles">${tiles.join("")}</div>
-<h2>${t("overview.by_month")}</h2>${table(`${head(cols)}<tbody>${rows || emptyRow(8, t("overview.empty", { link: pageLink("/import", "nav.import") }))}</tbody>`)}`;
-  return page("overview.title", body, user);
+// ---------- dues, split for people ----------
+// Who still owes this month, who paid, who is paused. Gabe's own share (pays by: none) is not a debt.
+const OPEN_ORDER = { partial: 0, missing: 1, unverified: 2, due: 3 };
+export function duesSplit(dues) {
+  const open = dues.rows.filter((r) => r.status in OPEN_ORDER).map((r) => ({ ...r, left: Math.max(0, (r.expected || 0) - r.received) }))
+    .sort((a, b) => OPEN_ORDER[a.status] - OPEN_ORDER[b.status] || b.left - a.left || a.member.name.localeCompare(b.member.name));
+  const paid = dues.rows.filter((r) => r.status === "paid" || r.status === "paid_late" || r.status === "not_expected");
+  const paused = dues.rows.filter((r) => r.status === "paused");
+  const own = dues.rows.filter((r) => r.status === "own");
+  const counted = dues.rows.filter((r) => r.expected > 0 && r.status !== "own");
+  return {
+    open, paid, paused, own, counted: counted.length,
+    paidCount: counted.filter((r) => r.status === "paid" || r.status === "paid_late").length,
+    out: sum(open, (r) => r.left), in: sum(counted, (r) => r.received), of: sum(counted, (r) => r.expected),
+  };
 }
 
-// Members with credit (balance below zero) up to the period, from memberBalance. Null if it can't be worked out.
-async function creditsOwed(env, d, period) {
-  try {
-    let cents = 0, count = 0;
-    for (const m of d.members) {
-      if (m.status === "left") continue;
-      const b = await memberBalance(env, m.id, period);
-      const bal = b && Number.isFinite(Number(b.balance)) ? Number(b.balance) : 0;
-      if (bal < 0) { cents += -bal; count++; }
-    }
-    return { cents, count };
-  } catch (e) {
-    console.log("memberBalance failed", e && e.name ? e.name : "error");
-    return null;
+// The Fund's month by month running balance, as /fund shows it. op: the opening balance setting or null.
+export async function fundOpening(env) {
+  const o = await env.DB.prepare("SELECT value FROM settings WHERE key = 'fund_opening'").first();
+  return o ? JSON.parse(o.value) : null; // { cents, as_of, note }
+}
+export function fundSeries(d, op) {
+  let running = op ? op.cents : 0, sheetRunning = op ? op.cents : 0;
+  return periodsWithData(d).map((p) => { const f = fundFor(d, p); running += f.net; sheetRunning += f.sheetNet; return { ...f, running, sheetRunning }; });
+}
+
+// ---------- Home: what needs you ----------
+const H = (key, vars) => t(`home.${key}`, vars);
+// One to-do card: a line or two and one button.
+const todo = (html, href, btnKey, cls = "") => `<div class="card todo${cls ? " " + cls : ""}">${html}<a class="btn${cls === "quiet" ? "" : " dark"}" href="${esc(href)}">${t(btnKey)}</a></div>`;
+
+export async function overviewPage(env, user, url, today = nyDate()) {
+  const d = await loadData(env);
+  const m = pickPeriod(url, d);
+  const next = addMonths(m, 1);
+  const split = duesSplit(duesFor(d, m, today));
+  const land = landlordFor(d).find((x) => x.period === m) || { invoiced: 0, paid: 0, balance: 0 };
+  const dep = depositsFor(d);
+  const cmp = compareFor(d, m);
+  const series = fundSeries(d, await fundOpening(env));
+  const last = series[series.length - 1];
+  const review = await env.DB.prepare("SELECT COUNT(*) AS n FROM expenses WHERE status = 'review'").first();
+  const inv = await env.DB.prepare("SELECT status FROM member_invoices WHERE period = ?").bind(next).first();
+  let mailFails = 0;
+  try { mailFails = (await env.DB.prepare("SELECT COUNT(*) AS n FROM mail_failures WHERE at > ?").bind(new Date(Date.now() - 30 * 864e5).toISOString()).first()).n; } catch { mailFails = 0; }
+  const backup = await env.DB.prepare("SELECT value FROM settings WHERE key = 'last_backup_at'").first();
+  const backupLate = !!(backup && backup.value) && Date.now() - Date.parse(backup.value) > 36 * 3600000;
+
+  const cards = [];
+  const waiting = review ? review.n : 0;
+  if (waiting) cards.push(todo(`<p><b>${H("review", { count: waiting })}</b></p>`, "/expenses", "home.review_go"));
+  if (split.open.length) {
+    const late = today > `${m}-05`;
+    const shown = split.open.slice(0, 5).map((r) => `<li>${esc(r.member.name)}: ${cash(r.left)}${r.status === "unverified" ? ` <span class="muted">${H("no_record")}</span>` : ""}</li>`).join("");
+    const more = split.open.length > 5 ? `<li class="muted">${H("and_more", { count: split.open.length - 5 })}</li>` : "";
+    cards.push(todo(`<p><b>${H(late ? "unpaid_late" : "unpaid", { count: split.open.length })}</b></p><ul class="plain">${shown}${more}</ul>`, `/dues?m=${m}`, "home.unpaid_go", late ? "danger" : ""));
   }
+  if (inv && (inv.status === "computed" || inv.status === "drafted")) {
+    cards.push(todo(`<p><b>${H(inv.status === "computed" ? "invoice_ready" : "invoice_with_jesse", { month: periodLabel(next) })}</b></p>`, `/invoices/${next}`, "home.invoice_go"));
+  }
+  if (land.balance > 0) cards.push(todo(`<p><b>${H("rent_due", { amount: cash(land.balance) })}</b></p>`, "/landlord", "home.rent_go"));
+  if (mailFails) cards.push(todo(`<p><b>${H("mail", { count: mailFails })}</b></p>`, "/admin", "home.admin_go"));
+  if (backupLate) cards.push(todo(`<p><b>${H("backup", { when: nyTime(backup.value) })}</b></p>`, "/admin", "home.admin_go"));
+  const toCheck = dep.rows.filter((r) => r.flags.some((f) => f[1] !== "mute")).length;
+  if (toCheck) cards.push(todo(`<p><b>${H("deposits", { count: toCheck })}</b></p>`, "/deposits", "home.deposits_go"));
+  const differ = cmp.counts.differ + cmp.counts.only_sheet + cmp.counts.only_dash;
+  if (differ && cmp.sheetHasPeriod) cards.push(todo(`<p>${H("sheet", { count: differ })}</p>`, `/compare?m=${m}`, "home.sheet_go", "quiet"));
+
+  const rent = land.invoiced === 0 && land.paid === 0 ? H("rent_none") : land.balance > 0 ? H("rent_left", { amount: cash(land.balance) }) : H("rent_paid");
+  const sheetKnown = series.some((x) => x.sheetHas); // the sheet's own Fund rows, once imported
+  const fundLine = last ? `<dt><a href="/fund">${H("fund")}</a></dt><dd>${cash(last.running)}${sheetKnown && last.sheetRunning !== last.running ? `<small>${H("sheet_says", { amount: cash(last.sheetRunning) })}</small>` : ""}</dd>` : "";
+  const body = `<h1>${esc(periodLabel(m))}</h1>
+<p class="lead">${H("lead_dues", { count: split.counted, paid: split.paidCount })} ${rent}</p>
+<h2>${H("needs_you")}</h2>
+${cards.length ? cards.join("") : `<p>${H("nothing")}</p>`}
+<h2>${H("this_month")}</h2>
+<dl class="nums"><dt><a href="/dues?m=${m}">${H("dues_in")}</a></dt><dd>${cash(split.in)}<small>${H("of", { amount: cash(split.of) })}</small></dd>
+<dt><a href="/landlord">${H("rent")}</a></dt><dd>${cash(land.paid)}<small>${H("of_billed", { amount: cash(land.invoiced) })}</small></dd>
+${fundLine}</dl>`;
+  return page("home.title", body, user, "/", false);
 }
 
 // ---------- Dues ----------
+const D = (key, vars) => t(`dues.${key}`, vars);
+const paymentsMeta = (r) => [
+  ...r.payments.map((p) => `${esc(shortDate(p.txn_date))} ${cash(p.cents)} ${label(ACCOUNT_LABEL, p.account)}${p.kind === "dues_offset" ? ` · ${D("offset")}` : ""}${p.personal ? " " + personalBadge() : ""}${confBadge(p.confidence)}`),
+  ...(r.credits ? [D("credited", { link: raw(`<a href="/expenses">${D("shop_expenses", { amount: money(r.credits) })}</a>`) })] : []),
+].join("<br>");
+const memberLink = (r) => `<a href="/members/${r.member.id}">${esc(r.member.name)}</a>${r.member.status !== "active" ? ` ${badge(label(STATUS_LABEL, r.member.status), "mute")}` : ""}`;
+
 export async function duesPage(env, user, url) {
   const d = await loadData(env);
   const m = pickPeriod(url, d);
-  const { rows, unmatched, totals: tt } = duesFor(d, m);
-  const tr = rows.map((r) => `<tr><td><a href="/members/${r.member.id}">${esc(r.member.name)}</a>${r.member.status !== "active" ? ` ${badge(label(STATUS_LABEL, r.member.status), "mute")}` : ""}</td>
-<td>${label(TYPE_LABEL, r.member.type)}</td><td>${label(PAYS_LABEL, r.member.pays_by)}</td>${n(r.expected)}${n(r.received || null)}
-<td>${r.payments.map((p) => `${esc(shortDate(p.txn_date))} <span class="muted">${label(ACCOUNT_LABEL, p.account)}${p.kind === "dues_offset" ? ` · ${t("dues.offset")}` : ""}</span>${p.personal ? " " + personalBadge() : ""}${confBadge(p.confidence)}`).join("<br>")}${r.credits ? `${r.payments.length ? "<br>" : ""}${t("dues.credited", { link: raw(`<a href="/expenses">${t("dues.shop_expenses", { amount: money(r.credits) })}</a>`) })}` : ""}</td>
-<td>${r.status ? duesBadge(r.status) : ""}${r.inferred ? " " + badge(t("badges.inferred"), "warn") : ""}</td>
-<td class="n">${r.sheet === null ? "" : `${money(r.sheet)} ${r.sheetOk ? badge(t("dues.sheet_match"), "ok", plain("dues.sheet_match_title")) : badge(t("dues.sheet_mismatch"), "bad", plain("dues.sheet_mismatch_title"))}`}</td></tr>`).join("");
-  const um = unmatched.length ? `<h2>${t("dues.unmatched")}</h2>${table(`${head([["dues.col_date"], ["dues.col_from"], ["dues.col_amount", "n"], ["dues.col_account"], [""]])}${unmatched.map((p) => `<tr><td>${esc(p.txn_date)}</td><td>${esc(p.counterparty || "?")}</td>${n(p.cents)}<td>${label(ACCOUNT_LABEL, p.account)}${p.personal ? " " + personalBadge() : ""}</td><td><a href="/ledger/${p.id}">${t("common.assign")}</a></td></tr>`).join("")}`)}` : "";
-  const cols = [["dues.col_member"], ["dues.col_type"], ["dues.col_pays_by"], ["dues.col_expected", "n"], ["dues.col_received", "n"], ["dues.col_payments"], ["dues.col_status"], ["dues.col_sheet", "n"]];
-  const body = `<h1>${t("dues.heading", { month: periodLabel(m) })}</h1>${monthNav("/dues", m)}
-<div class="tiles">${tile(t("overview.expected"), money(tt.expected))}${tile(t("overview.received_business"), money(tt.business), tt.offsets ? t("overview.includes_offsets", { amount: money(tt.offsets) }) : "")}${tile(t("overview.received_personal"), money(tt.personal), t("overview.reconciled_separately"), tt.personal ? "info" : "")}${tile(t("overview.missing"), money(tt.missing), t("overview.missing_members", { count: tt.missingCount }), tt.missingCount ? "bad" : "ok")}</div>
-${table(`${head(cols)}
-<tbody>${tr || emptyRow(8, t("dues.empty", { link: pageLink("/members", "nav.members") }))}</tbody>
-<tfoot><tr>${th("common.total")}<th></th><th></th>${nh(tt.expected)}${nh(tt.received)}<th></th><th></th>${nh(tt.sheet)}</tr></tfoot>`)}
-<p class="muted">${t("dues.help")}</p>${um}`;
-  return page("dues.title", body, user);
+  const dues = duesFor(d, m);
+  const s = duesSplit(dues);
+  const openRows = s.open.map((r) => {
+    const last = r.payments.filter((p) => p.kind === "dues").map((p) => p.txn_date).sort().pop();
+    const how = r.status === "unverified" ? D("no_record_ach") : [label(PAYS_LABEL, r.member.pays_by), r.received ? D("paid_so_far", { amount: cash(r.received) }) : "", last ? D("last_payment", { date: shortDate(last) }) : D("no_payment")].filter(Boolean).join(" · ");
+    return `<li><div class="line">${memberLink(r)}<span class="amt">${cash(r.left)}</span></div><div class="meta">${how}${r.payments.length ? `<br>${paymentsMeta(r)}` : ""}</div></li>`;
+  }).join("");
+  const paidRows = s.paid.map((r) => `<li><div class="line"><span>${memberLink(r)}${r.status !== "paid" ? " " + duesBadge(r.status) : ""}</span><span class="amt">${cash(r.received)}</span></div><div class="meta">${paymentsMeta(r)}</div></li>`).join("");
+  const pausedRows = s.paused.map((r) => `<li><div class="line">${memberLink(r)}<span class="amt">${r.received ? cash(r.received) : ""}</span></div>${r.expNote ? `<div class="meta">${esc(r.expNote)}</div>` : ""}</li>`).join("");
+  const um = dues.unmatched.length ? `<h2>${D("unmatched")}</h2><ul class="rows">${dues.unmatched.map((p) => `<li><div class="line"><span>${esc(p.counterparty || "?")}</span><span class="amt">${money(p.cents)}</span></div><div class="meta">${esc(p.txn_date)} · ${label(ACCOUNT_LABEL, p.account)}${p.personal ? " " + personalBadge() : ""} · <a href="/ledger/${p.id}">${t("common.assign")}</a></div></li>`).join("")}</ul>` : "";
+  const lead = s.counted ? (s.out ? D("lead", { count: s.counted, paid: s.paidCount, amount: cash(s.out) }) : D("lead_done", { count: s.counted, paid: s.paidCount })) : "";
+  const body = `<h1>${D("heading", { month: periodLabel(m) })}</h1>${monthNav("/dues", m)}
+${dues.rows.length ? `<p class="lead">${lead}</p>
+<h2>${D("not_paid")}</h2>${openRows ? `<ul class="rows">${openRows}</ul>` : `<p>${D("all_paid")}</p>`}
+${s.own.length ? `<p class="muted">${D("own_share", { names: s.own.map((r) => r.member.name).join(", ") })}</p>` : ""}
+${paidRows ? `<details><summary>${D("paid", { count: s.paid.length })}</summary><ul class="rows">${paidRows}</ul></details>` : ""}
+${pausedRows ? `<details><summary>${D("paused", { count: s.paused.length })}</summary><ul class="rows">${pausedRows}</ul></details>` : ""}` : `<p class="muted">${D("empty", { link: pageLink("/members", "nav.members") })}</p>`}
+${um}<p class="muted">${D("help")}</p><p class="back"><a href="/compare?m=${m}">${D("sheet_link")}</a></p>`;
+  return page("dues.title", body, user, "/dues", false);
 }
 
 // ---------- Landlord ----------
@@ -312,7 +343,7 @@ export async function landlordPage(env, user) {
   const blocks = ps.map((p) => `<h2>${esc(periodLabel(p.period))} ${p.balance > 0 ? badge(t("landlord.unpaid", { amount: money(p.balance) }), "bad") : p.balance < 0 ? badge(t("landlord.overpaid", { amount: money(-p.balance) }), "warn") : badge(t("landlord.settled"), "ok")}${p.late.length ? " " + badge(t("landlord.paid_late"), "warn") : ""}</h2>
 <div class="row2"><div><b>${t("landlord.billed")}</b>${table(`<tr>${th("landlord.col_suite")}${th("landlord.col_invoice")}${th("landlord.col_line")}${th("landlord.col_amount", "n")}</tr>${p.invoices.map((i) => `<tr><td>${esc(i.suite || "")}</td><td><a href="/ledger/${i.id}">${esc(i.invoice_no || "?")}</a></td><td>${label(LINE_LABEL, i.line)}${confBadge(i.confidence)}</td>${n(i.cents)}</tr>`).join("") || emptyRow(4, t("landlord.no_bill"))}<tr><th colspan="3">${t("common.total")}</th>${nh(p.invoiced)}</tr>`)}</div>
 <div><b>${t("landlord.paid")}</b>${table(`<tr>${th("landlord.col_date")}${th("landlord.col_account")}${th("landlord.col_amount", "n")}</tr>${p.payments.map((x) => `<tr><td><a href="/ledger/${x.id}">${esc(x.txn_date)}</a>${x.txn_date > `${p.period}-10` ? " " + badge(t("landlord.late"), "warn") : ""}</td><td>${label(ACCOUNT_LABEL, x.account)}${x.personal ? " " + personalBadge() : ""}${confBadge(x.confidence)}</td>${n(x.cents)}</tr>`).join("") || emptyRow(3, t("landlord.no_payment"))}<tr><th colspan="2">${p.paidPersonal ? t("landlord.total_personal", { amount: money(p.paidPersonal) }) : t("common.total")}</th>${nh(p.paid)}</tr>`)}</div></div>`).join("");
-  return page("landlord.title", `<h1>${t("landlord.title")}</h1><p class="muted">${t("landlord.help")}</p>${blocks || `<p class="muted">${t("landlord.empty")}</p>`}`, user);
+  return page("landlord.title", `${backToMore()}<h1>${t("landlord.title")}</h1><p class="muted">${t("landlord.help")}</p>${blocks || `<p class="muted">${t("landlord.empty")}</p>`}`, user);
 }
 
 // ---------- Deposits ----------
@@ -323,7 +354,7 @@ export async function depositsPage(env, user) {
   const um = dep.unmatched.length ? `<h2>${t("deposits.unmatched")}</h2>${table(dep.unmatched.map((x) => `<tr><td>${esc(x.txn_date)}</td><td>${label(KIND_LABEL, x.kind)}</td><td>${esc(x.counterparty || "?")}</td>${n(x.cents)}<td><a href="/ledger/${x.id}">${t("common.assign")}</a></td></tr>`).join(""))}` : "";
   const flagged = dep.rows.filter((r) => r.flags.length).length;
   const cols = [["deposits.col_member"], ["deposits.col_roster", "n"], ["deposits.col_in", "n"], ["deposits.col_refunded", "n"], ["deposits.col_held", "n"], ["deposits.col_check"]];
-  return page("deposits.title", `<h1>${t("deposits.title")}</h1><div class="tiles">${tile(t("deposits.held"), money(dep.held))}${tile(t("deposits.to_check"), String(flagged), t("deposits.to_check_sub"), flagged ? "warn" : "ok")}</div>
+  return page("deposits.title", `${backToMore()}<h1>${t("deposits.title")}</h1><p class="muted">${t("deposits.lead")}</p><div class="tiles">${tile(t("deposits.held"), money(dep.held))}${tile(t("deposits.to_check"), String(flagged), t("deposits.to_check_sub"), flagged ? "warn" : "ok")}</div>
 ${table(`${head(cols)}<tbody>${tr || emptyRow(6, t("deposits.empty"))}</tbody>`)}${um}`, user);
 }
 
@@ -339,14 +370,17 @@ export async function comparePage(env, user, url) {
       return `<tr><td><a href="/compare?m=${p}">${esc(periodLabel(p))}</a>${c.sheetHasPeriod ? "" : " " + badge(t("compare.not_in_sheet"), "mute")}</td>${by("dues")}${by("invoices")}${by("payments")}${by("deposits")}</tr>`;
     }).join("");
     const cols = [["compare.col_month"], ["compare.col_dues"], ["compare.col_bills"], ["compare.col_paid"], ["compare.col_deposits"]];
-    return page("compare.title", `<h1>${t("compare.title")}</h1>${snap}${table(`${head(cols)}<tbody>${rows || emptyRow(5, t("compare.empty"))}</tbody>`)}`, user);
+    return page("compare.title", `${backToMore()}<h1>${t("compare.title")}</h1><p class="lead">${t("compare.lead")}</p>${snap}${table(`${head(cols)}<tbody>${rows || emptyRow(5, t("compare.empty"))}</tbody>`)}`, user);
   }
   const c = compareFor(d, m);
   const section = (key, list) => `<h2>${t(key)}</h2>${list.length ? table(`${head([[""], ["compare.col_dashboard", "n"], ["compare.col_sheet", "n"], [""]])}<tbody>${list.sort((a, b) => (a.state === "agree") - (b.state === "agree") || a.label.localeCompare(b.label)).map((i) => `<tr><td>${esc(i.label)}</td>${n(i.ledger)}${n(i.sheet)}<td>${cmpBadge(i.state)}${i.state === "differ" ? ` <span class="muted">${t("compare.off_by", { amount: money(Math.abs(i.ledger - i.sheet)) })}</span>` : ""}</td></tr>`).join("")}</tbody>`) : `<p class="muted">${t("compare.nothing")}</p>`}`;
-  const body = `<h1>${t("compare.heading", { month: periodLabel(m) })}</h1>${monthNav("/compare", m)}<p class="back"><a href="/compare">${t("compare.all_months")}</a></p>${snap}
+  // Per member: cash dues here vs what the sheet booked (this was the Sheet column on Dues).
+  const byMember = duesFor(d, m).rows.filter((r) => r.sheet !== null || r.cashDues > 0).map((r) => `<tr><td><a href="/members/${r.member.id}">${esc(r.member.name)}</a></td>${n(r.cashDues || null)}<td class="n">${r.sheet === null ? "" : `${money(r.sheet)} ${r.sheetOk ? badge(t("compare.match"), "ok", plain("compare.match_title")) : badge(t("compare.mismatch"), "bad", plain("compare.mismatch_title"))}`}</td></tr>`).join("");
+  const memberSection = `<h2>${t("compare.dues_members")}</h2>${byMember ? table(`${head([["compare.col_member"], ["compare.col_cash", "n"], ["compare.col_sheet", "n"]])}<tbody>${byMember}</tbody>`) : `<p class="muted">${t("compare.nothing")}</p>`}`;
+  const body = `${backToMore()}<h1>${t("compare.heading", { month: periodLabel(m) })}</h1>${monthNav("/compare", m)}<p class="back"><a href="/compare">${t("compare.all_months")}</a></p>${snap}
 ${c.sheetHasPeriod ? "" : `<div class="banner">${t("compare.sheet_empty")}</div>`}
 <div class="tiles">${tile(esc(CMP.agree), String(c.counts.agree), "", "ok")}${tile(esc(CMP.differ), String(c.counts.differ), "", c.counts.differ ? "bad" : "")}${tile(esc(CMP.only_sheet), String(c.counts.only_sheet), "", c.counts.only_sheet ? "warn" : "")}${tile(esc(CMP.only_dash), String(c.counts.only_dash), "", c.counts.only_dash ? "warn" : "")}</div>
-${section("compare.dues", c.items.dues)}${section("compare.bills", c.items.invoices)}${section("compare.paid", c.items.payments)}${section("compare.deposits", c.items.deposits)}`;
+${section("compare.dues", c.items.dues)}${memberSection}${section("compare.bills", c.items.invoices)}${section("compare.paid", c.items.payments)}${section("compare.deposits", c.items.deposits)}`;
   return page("compare.title", body, user);
 }
 
@@ -392,38 +426,67 @@ export function fundFor(d, period) {
     sheetIn, sheetOut, sheetNet: sheetIn - sheetOut, sheetHas: sheetIn + sheetOut > 0, flexDiffs };
 }
 
-export async function fundPage(env, user) {
+export async function fundPage(env, user, url, today = nyDate()) {
   const d = await loadData(env);
-  const opening = await env.DB.prepare("SELECT value FROM settings WHERE key = 'fund_opening'").first();
-  const op = opening ? JSON.parse(opening.value) : null; // { cents, as_of, note }
-  const periods = periodsWithData(d);
-  let running = op ? op.cents : 0, sheetRunning = op ? op.cents : 0;
-  const rows = periods.map((p) => { const f = fundFor(d, p); running += f.net; sheetRunning += f.sheetNet; return { ...f, running, sheetRunning }; });
-  const tr = rows.slice().reverse().map((f) => {
-    const diff = f.net - f.sheetNet;
-    return `<tr><td><a href="/?m=${f.period}">${esc(periodLabel(f.period))}</a></td>${n(f.flexIn)}${n(f.rentGap)}${n(f.electricity + f.internet)}${n(f.memberCredits)}${n(f.shopPurchases)}<td class="n">${badge(money(f.net), f.net < 0 ? "bad" : "ok")}</td>${n(f.sheetHas ? f.sheetIn : null)}${n(f.sheetHas ? f.sheetOut : null)}<td class="n">${!f.sheetHas ? "" : diff === 0 ? badge(t("fund.agrees"), "ok") : badge(money(diff), "warn")}</td>${n(f.running)}${n(f.sheetRunning)}</tr>`;
-  }).join("");
-  const why = rows.slice().reverse().filter((f) => f.sheetHas && f.net !== f.sheetNet).map((f) => {
-    const items = [];
-    if (f.flexIn !== f.sheetIn) {
-      const list = f.flexDiffs.map((x) => plain("fund.why_flex_member", { name: x.member ? x.member.name : "?", dash: money(x.dash), sheet: money(x.sheet) })).join("; ");
-      items.push(list ? t("fund.why_flex_members", { dash: money(f.flexIn), sheet: money(f.sheetIn), list }) : t("fund.why_flex", { dash: money(f.flexIn), sheet: money(f.sheetIn) }));
-    }
-    if (f.out !== f.sheetOut) {
-      items.push(t("fund.why_out", { dash: money(f.out), sheet: money(f.sheetOut) }));
-      if (f.purchases.length) items.push(t("fund.why_purchases", { list: f.purchases.map((x) => plain("fund.why_purchase", { vendor: x.counterparty || "?", amount: money(x.cents), date: x.txn_date })).join(", ") }));
-      if (f.memberCredits) items.push(t("fund.why_credits", { amount: money(f.memberCredits) }));
-    }
-    return `<li><b>${esc(periodLabel(f.period))}</b>: ${items.join(" ")}</li>`;
-  }).join("");
+  const op = await fundOpening(env);
+  const rows = fundSeries(d, op);
   const last = rows[rows.length - 1];
-  const cols = [["fund.col_month"], ["fund.col_flex_in", "n"], ["fund.col_rent_gap", "n"], ["fund.col_power", "n"], ["fund.col_credits", "n"], ["fund.col_purchases", "n"], ["fund.col_net", "n"], ["fund.col_sheet_in", "n"], ["fund.col_sheet_out", "n"], ["fund.col_vs_sheet", "n"], ["fund.col_balance", "n"], ["fund.col_sheet_balance", "n"]];
-  const tiles = last ? `<div class="tiles">${tile(t("fund.balance"), money(last.running), op ? t("fund.balance_from", { amount: money(op.cents), date: op.as_of }) : t("fund.balance_since"), last.running < 0 ? "bad" : "ok")}${tile(t("fund.sheet_balance"), money(last.sheetRunning), t("fund.sheet_balance_sub"), "")}${tile(esc(periodLabel(last.period)), money(last.net), t("fund.month_sheet", { amount: money(last.sheetNet) }), last.net === last.sheetNet ? "ok" : "warn")}</div>` : "";
-  const body = `<h1>${t("fund.title")}</h1>
-<p class="muted">${t("fund.help")}</p>
-${tiles}
-${table(`${head(cols)}<tbody>${tr || emptyRow(12, t("fund.empty"))}${op ? `<tr class="muted"><td>${t("fund.opening", { date: op.as_of })}</td><td colspan="9"></td>${n(op.cents)}${n(op.cents)}</tr>` : ""}</tbody>`)}
-${why ? `<h2>${t("fund.why")}</h2><ul>${why}</ul>` : `<p>${badge(t("fund.all_agree"), "ok")}</p>`}
-<p class="muted">${t("fund.terms")}${op && op.note ? " " + t("fund.opening_note", { note: op.note }) : ""}</p>`;
-  return page("fund.title", body, user);
+  const m = defaultPeriod(d, today);
+  const f = fundFor(d, m);
+  const split = duesSplit(duesFor(d, m, today));
+  const land = landlordFor(d).find((x) => x.period === m) || { invoiced: 0, paid: 0 };
+  const dep = depositsFor(d);
+  const shop = f.memberCredits + f.shopPurchases;
+  const F = (key, vars) => t(`fund.${key}`, vars);
+  const tr = rows.slice().reverse().map((x) => `<tr><td><a href="/?m=${x.period}">${esc(periodLabel(x.period))}</a></td>${n(x.flexIn)}${n(x.rentGap)}${n(x.electricity + x.internet)}${n(x.memberCredits)}${n(x.shopPurchases)}<td class="n">${badge(money(x.net), x.net < 0 ? "bad" : "ok")}</td>${n(x.running)}</tr>`).join("");
+  const why = rows.slice().reverse().filter((x) => x.sheetHas && x.net !== x.sheetNet).map((x) => {
+    const items = [];
+    if (x.flexIn !== x.sheetIn) {
+      const list = x.flexDiffs.map((y) => plain("fund.why_flex_member", { name: y.member ? y.member.name : "?", dash: money(y.dash), sheet: money(y.sheet) })).join("; ");
+      items.push(list ? F("why_flex_members", { dash: money(x.flexIn), sheet: money(x.sheetIn), list }) : F("why_flex", { dash: money(x.flexIn), sheet: money(x.sheetIn) }));
+    }
+    if (x.out !== x.sheetOut) {
+      items.push(F("why_out", { dash: money(x.out), sheet: money(x.sheetOut) }));
+      if (x.purchases.length) items.push(F("why_purchases", { list: x.purchases.map((y) => plain("fund.why_purchase", { vendor: y.counterparty || "?", amount: money(y.cents), date: y.txn_date })).join(", ") }));
+      if (x.memberCredits) items.push(F("why_credits", { amount: money(x.memberCredits) }));
+    }
+    return `<li><b>${esc(periodLabel(x.period))}</b>: ${items.join(" ")}</li>`;
+  }).join("");
+  const copy = [
+    last ? plain("fund.copy_balance", { amount: cash(last.running), month: periodLabel(last.period) }) : "",
+    plain("fund.copy_month", { month: periodLabel(m), in: cash(f.flexIn), out: cash(f.out) }),
+    plain("fund.copy_dues", { amount: cash(split.in), total: cash(split.of) }),
+    plain("fund.copy_rent", { paid: cash(land.paid), billed: cash(land.invoiced) }),
+    plain("fund.copy_deposits", { amount: cash(dep.held) }),
+    plain("fund.copy_shop", { amount: cash(shop) }),
+  ].filter(Boolean).join("\n");
+  const cols = [["fund.col_month"], ["fund.col_flex_in", "n"], ["fund.col_rent_gap", "n"], ["fund.col_power", "n"], ["fund.col_credits", "n"], ["fund.col_purchases", "n"], ["fund.col_net", "n"], ["fund.col_balance", "n"]];
+  const body = `${backToMore()}<h1>${F("title")}</h1>
+${last ? `<p class="muted">${F("balance_after", { month: periodLabel(last.period) })}</p><div class="big">${cash(last.running)}</div>` : `<p class="muted">${F("empty")}</p>`}
+<p class="lead">${F("lead", { month: periodLabel(m), in: cash(f.flexIn), out: cash(f.out) })}</p>
+<dl class="nums"><dt><a href="/dues?m=${m}">${F("dues")}</a></dt><dd>${cash(split.in)}<small>${t("home.of", { amount: cash(split.of) })}</small></dd>
+<dt><a href="/landlord">${F("rent")}</a></dt><dd>${cash(land.paid)}<small>${t("home.of_billed", { amount: cash(land.invoiced) })}</small></dd>
+<dt><a href="/deposits">${F("deposits")}</a></dt><dd>${cash(dep.held)}</dd>
+<dt><a href="/expenses">${F("shop")}</a></dt><dd>${cash(shop)}<small>${F("shop_sub", { credits: cash(f.memberCredits), purchases: cash(f.shopPurchases) })}</small></dd></dl>
+<h2><label for="copy" style="margin:0">${F("copy")}</label></h2>
+<textarea id="copy" class="copy" readonly>${esc(copy)}</textarea>
+<details><summary>${F("by_month")}</summary>
+${table(`${head(cols)}<tbody>${tr || emptyRow(8, F("empty"))}${op ? `<tr class="muted"><td>${F("opening", { date: op.as_of })}</td><td colspan="6"></td>${n(op.cents)}</tr>` : ""}</tbody>`)}</details>
+<h2>${F("vs_sheet")}</h2>
+<p>${last && rows.some((x) => x.sheetHas) ? F("sheet_line", { amount: cash(last.sheetRunning) }) : F("sheet_none")}</p><p class="back"><a href="/compare">${F("sheet_link")}</a></p>
+${why ? `<details><summary>${F("why")}</summary><ul>${why}</ul></details>` : `<p>${badge(F("all_agree"), "ok")}</p>`}
+<details><summary>${F("how")}</summary><p class="muted">${F("help")}</p><p class="muted">${F("terms")}${op && op.note ? " " + F("opening_note", { note: op.note }) : ""}</p></details>`;
+  return page("fund.title", body, user, "/more", false);
+}
+
+// ---------- More ----------
+// Everything that isn't a weekly job, one line each.
+const MORE = [
+  ["/fund", "more.fund", "more.fund_line"], ["/landlord", "more.landlord", "more.landlord_line"], ["/deposits", "more.deposits", "more.deposits_line"],
+  ["/compare", "more.compare", "more.compare_line"], ["/members", "more.members", "more.members_line"], ["/ledger", "more.ledger", "more.ledger_line"],
+  ["/import", "more.import", "more.import_line"], ["/admin", "more.admin", "more.admin_line"],
+];
+export async function morePage(env, user) {
+  const items = MORE.map(([href, name, line]) => `<li><a href="${href}"><b>${t(name)}</b><span>${t(line)}</span></a></li>`).join("");
+  return page("more.title", `<h1>${t("more.title")}</h1><p class="lead">${t("more.lead")}</p><ul class="more">${items}</ul>`, user, "/more", false);
 }

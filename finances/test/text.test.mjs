@@ -120,7 +120,7 @@ test("the guard catches English planted in code, and leaves SQL, CSS and logs al
   ];
   for (const code of planted) assert.equal(hardCoded("x.js", code).length, 1, code);
   // and inside a real page
-  const views = source("views.js").replace('<h2>${t("overview.by_month")}</h2>', "<h2>Month by month</h2>");
+  const views = source("views.js").replace('<h2>${H("needs_you")}</h2>', "<h2>Month by month</h2>");
   const hits = hardCoded("views.js", views);
   assert.equal(hits.length, 1);
   assert.match(hits[0].text, /<h2>Month by month<\/h2>/);
@@ -246,13 +246,13 @@ test("text.json is plain text: no HTML, placeholders well formed, plurals comple
 
 test("t() escapes values, raw() passes HTML through, plain() leaves text alone, plurals pick a form", () => {
   assert.equal(t("signin.check_title"), "Check your email");
-  assert.equal(t("dues.heading", { month: "<b>x</b>" }), "Dues for &lt;b&gt;x&lt;/b&gt;");
+  assert.equal(t("dues.heading", { month: "<b>x</b>" }), "&lt;b&gt;x&lt;/b&gt; dues");
   assert.equal(t("dues.credited", { link: raw("<a>y</a>") }), "<a>y</a> credited");
   assert.equal(plain("me.owe", { amount: "O'Brien & Co" }), "You owe O'Brien & Co.");
   assert.equal(t("me.owe", { amount: "O'Brien" }), "You owe O&#39;Brien.");
-  assert.equal(t("overview.missing_members", { count: 0 }), "nobody");
-  assert.equal(t("overview.missing_members", { count: 1 }), "1 member");
-  assert.equal(t("overview.missing_members", { count: 4 }), "4 members");
+  assert.equal(t("home.lead_dues", { count: 0, paid: 0 }), "No dues expected this month.");
+  assert.equal(t("home.lead_dues", { count: 1, paid: 0 }), "0 of 1 member has paid.");
+  assert.equal(t("home.lead_dues", { count: 4, paid: 3 }), "3 of 4 members have paid.");
   assert.match(plain("signin.mail_body", { link: "L" }), /20 minutes\.\n\nL\n\n/);
   assert.throws(() => t("nope.not_here"), /text\.json has no/);
   assert.throws(() => t("dues.heading"), /needs \{month\}/);

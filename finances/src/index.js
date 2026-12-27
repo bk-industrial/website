@@ -12,7 +12,7 @@ import { handleExpenseEmail, expensesRoute, expensePage } from "./expenses.js";
 import { invoicesRoute, recomputeInvoices } from "./invoices.js";
 import { audit, changes, recordsRoute, recordsSection, maybeBackup } from "./records.js";
 import {
-  overviewPage, duesPage, landlordPage, depositsPage, comparePage, fundPage, badge, personalBadge, confBadge,
+  overviewPage, duesPage, landlordPage, depositsPage, comparePage, fundPage, morePage, backToMore, badge, personalBadge, confBadge,
   KIND_LABEL, ACCOUNT_LABEL, PAYS_LABEL, TYPE_LABEL, STATUS_LABEL, SOURCE_LABEL, CONFIDENCE_LABEL, LINE_LABEL, IN_KINDS, OUT_KINDS,
 } from "./views.js";
 
@@ -119,6 +119,7 @@ async function route(request, env, ctx) {
     if (path === "/landlord") return landlordPage(env, user, url);
     if (path === "/deposits") return depositsPage(env, user, url);
     if (path === "/fund") return fundPage(env, user, url);
+    if (path === "/more") return morePage(env, user);
     if (path === "/compare") return comparePage(env, user, url);
     if (path === "/ledger") return ledgerList(env, user, url);
     if (path === "/ledger/new") return ledgerForm(env, user, null, url);
@@ -145,7 +146,8 @@ async function route(request, env, ctx) {
 }
 
 const notFound = (user) => layout(plain("errors.not_found_title"), `<h1>${t("errors.not_found_title")}</h1><p>${t("errors.not_found_body", { link: raw(`<a href="${user && user.role !== "admin" ? "/me" : "/"}">${t("errors.go_back")}</a>`) })}</p>`, user, { status: 404 });
-const wide = (title, body, user, opts = {}) => layout(title, body, user, { wide: true, ...opts });
+// Ledger, members, import and admin live under More in the nav.
+const wide = (title, body, user, opts = {}) => layout(title, body, user, { wide: true, nav: "/more", ...opts });
 // blank: HTML-safe text for an empty first option, or null for none.
 const sel = (name, values, labels, current, blank = null) =>
   `<select name="${name}">${blank !== null ? `<option value="">${blank}</option>` : ""}${values.map((v) => `<option value="${esc(v)}"${String(current ?? "") === String(v) ? " selected" : ""}>${esc(labels ? labels[v] || v : v)}</option>`).join("")}</select>`;
@@ -241,7 +243,7 @@ async function ledgerList(env, user, url) {
   }).join("");
   const saved = /^\d+$/.test(url.searchParams.get("saved") || "") ? `<div class="banner">${t("ledger.saved", { id: url.searchParams.get("saved") })}</div>` : "";
   const cols = ["ledger.col_date", "ledger.col_for", "ledger.col_what", "ledger.col_who", "ledger.col_amount", "ledger.col_account", "ledger.col_source", ""];
-  const body = `${saved}<h1>${t("ledger.title")}</h1><p class="muted">${t("ledger.help")}</p>${filters}
+  const body = `${saved}${backToMore()}<h1>${t("ledger.title")}</h1><p class="muted">${t("ledger.help")}</p>${filters}
 <div class="tiles"><div class="tile"><small>${t("ledger.in_business")}</small><b>${money(inBiz)}</b></div><div class="tile"><small>${t("ledger.out_business")}</small><b>${money(outBiz)}</b></div><div class="tile info"><small>${t("ledger.personal")}</small><b>${t("ledger.in_out", { in: money(inPer), out: money(outPer) })}</b><small>${t("overview.reconciled_separately")}</small></div></div>
 ${table(`<thead><tr>${cols.map((k, i) => `<th${i === 4 ? ' class="n"' : ""}>${k ? t(k) : ""}</th>`).join("")}</tr></thead><tbody>${tr || `<tr><td colspan="8" class="muted">${t("ledger.empty")}</td></tr>`}</tbody>`)}
 ${more ? `<p class="muted">${t("ledger.more")}</p>` : ""}`;
@@ -323,7 +325,7 @@ async function membersList(env, user, url) {
   const signIn = (x) => (x.status === "left" ? `<span class="muted">${t("members.left")}</span>` : x.email ? badge(t("members.can_sign_in"), "info") : `<span class="muted">${t("members.no_email")}</span>`);
   const tr = members.map((x) => `<tr><td><a href="/members/${x.id}">${esc(x.name)}</a>${x.short ? ` <span class="muted">(${esc(x.short)})</span>` : ""}</td><td>${esc(TYPE_LABEL[x.type] || x.type)}</td><td class="n">${money(x.dues_cents)}</td><td>${esc(PAYS_LABEL[x.pays_by] || x.pays_by)}</td><td>${badge(esc(STATUS_LABEL[x.status] || x.status), x.status === "active" ? "ok" : x.status === "left" ? "mute" : "warn")}</td><td class="n">${x.deposit_cents === null ? "" : money(x.deposit_cents)}</td><td class="n">${x.split_weight ?? ""}</td><td>${signIn(x)}</td></tr>`).join("");
   const cols = [["members.col_name"], ["members.col_type"], ["members.col_dues", "n"], ["members.col_pays_by"], ["members.col_status"], ["members.col_deposit", "n"], ["members.col_split", "n"], ["members.col_sign_in"]];
-  const body = `${err}<h1>${t("members.title")}</h1>
+  const body = `${err}${backToMore()}<h1>${t("members.title")}</h1><p class="muted">${t("members.lead")}</p>
 ${table(`<thead><tr>${cols.map(([k, c]) => `<th${c ? ` class="${c}"` : ""}>${t(k)}</th>`).join("")}</tr></thead><tbody>${tr || `<tr><td colspan="8" class="muted">${t("members.empty", { link: raw(`<a href="/import">${t("nav.import")}</a>`) })}</td></tr>`}</tbody>`)}
 <details><summary>${t("members.add")}</summary><div class="card">${memberFields(null)}<p class="muted">${t("members.add_help")}</p></div></details>`;
   return wide(plain("members.title"), body, user);
@@ -370,7 +372,7 @@ async function memberPage(env, user, id, url, errors = []) {
   const now = new Date().toISOString().slice(0, 7);
   const facts = [esc(TYPE_LABEL[x.type] || x.type), t("member.per_month", { amount: money(x.dues_cents) }), esc(PAYS_LABEL[x.pays_by] || x.pays_by), badge(esc(STATUS_LABEL[x.status] || x.status), x.status === "active" ? "ok" : "warn"), `<a href="/ledger?member=${x.id}">${t("member.ledger_link")}</a>`].join(" · ");
   const owes = periods.map((p) => { const e = expMap.get(p); const r = paid.get(p) || 0; return `<tr><td><a href="/dues?m=${p}">${esc(periodLabel(p))}</a></td><td class="n">${e ? money(e.cents) : ""}</td><td class="n">${r ? money(r) : ""} ${e && e.cents > 0 ? (r >= e.cents ? badge(t("member.paid"), "ok") : r > 0 ? badge(t("member.partial"), "warn") : "") : ""}</td><td class="muted">${esc(e ? e.note || "" : "")}</td></tr>`; }).join("");
-  const body = `${saved}${errs}<h1>${esc(x.name)}</h1><p class="muted">${facts}</p>
+  const body = `${saved}${errs}<p class="back"><a href="/members">${t("common.back_to", { page: plain("more.members") })}</a></p><h1>${esc(x.name)}</h1><p class="muted">${facts}</p>
 <h2>${t("member.owes_heading")}</h2>
 ${table(`<thead><tr><th>${t("member.col_month")}</th><th class="n">${t("member.col_expected")}</th><th class="n">${t("member.col_received")}</th><th>${t("member.col_note")}</th></tr></thead><tbody>${owes || `<tr><td colspan="4" class="muted">${t("member.empty")}</td></tr>`}</tbody>`)}
 <div class="row2"><form method="post" action="/members/${x.id}/expected" class="card"><b>${t("member.set_heading")}</b><label>${t("member.month")}<input type="month" name="period" value="${now}" required></label><label>${t("member.amount")}<input type="text" inputmode="decimal" name="amount" value="${dollars(x.dues_cents)}"></label><label>${t("member.note")}<input type="text" name="note"></label><button class="btn small dark" type="submit">${t("member.set")}</button></form>
@@ -469,7 +471,7 @@ async function importPage(env, user, url, result = null) {
   const parse = (x) => { try { return JSON.parse(x); } catch { return null; } };
   const pending = staged.filter((s) => !s.processed_at).length;
   const when = (x) => esc((x || "").slice(0, 16).replace("T", " "));
-  const body = `<h1>${t("import.title")}</h1>${result ? summaryCard(result) : ""}
+  const body = `${backToMore()}<h1>${t("import.title")}</h1>${result ? summaryCard(result) : ""}
 <p class="muted">${t("import.help")}</p>
 <form method="post" action="/import"><label for="payload">${t("import.label")}</label><textarea id="payload" name="payload" style="min-height:14rem;font-family:monospace;font-size:.85rem" required></textarea><button class="btn small primary" type="submit">${t("import.apply")}</button></form>
 <h2>${t("import.staged")}</h2><p class="muted">${t("import.staged_help")} ${t("import.waiting_count", { count: pending })}</p>
@@ -509,7 +511,7 @@ async function adminPage(env, user, url) {
   const failHtml = `<h2>${t("admin.mail_heading")}</h2>${fails.length ? `<p class="muted">${t("admin.mail_help")}</p>${table(`<tr><th>${t("admin.col_when")}</th><th>${t("admin.col_to")}</th><th>${t("admin.col_what")}</th><th>${t("admin.col_reason")}</th></tr>${fails.map((f) => `<tr><td>${esc(nyTime(f.at))}</td><td>${esc(f.to_addr)}</td><td>${esc(f.subject)}</td><td><code>${esc(f.code)}</code></td></tr>`).join("")}`)}` : `<p class="muted">${t("admin.mail_none")}</p>`}`;
   const confirmRemove = esc(JSON.stringify(plain("admin.remove_confirm")));
   const row = (key, val) => `<tr><th>${t(key)}</th><td>${val}</td></tr>`;
-  const body = `${msgKey ? `<div class="banner">${t(msgKey)}</div>` : ""}<h1>${t("admin.title")}</h1>
+  const body = `${msgKey ? `<div class="banner">${t(msgKey)}</div>` : ""}${backToMore()}<h1>${t("admin.title")}</h1><p class="muted">${t("admin.lead")}</p>
 <h2>${t("admin.admins")}</h2><p class="muted">${t("admin.admins_help")}</p>
 ${table(admins.map((a) => `<tr><td>${esc(a.email)}</td><td>${a.email === user.email ? badge(t("admin.you"), "info") : `<form method="post" action="/admin/remove" onsubmit="return confirm(${confirmRemove})"><input type="hidden" name="email" value="${esc(a.email)}"><button class="btn small" type="submit">${t("admin.remove")}</button></form>`}</td></tr>`).join(""))}
 <form method="post" action="/admin/add" class="inline"><label>${t("admin.add_label")}<br><input type="email" name="email" required></label><button class="btn small dark" type="submit">${t("admin.add")}</button></form>
