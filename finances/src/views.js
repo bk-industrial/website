@@ -374,13 +374,10 @@ export async function comparePage(env, user, url) {
   }
   const c = compareFor(d, m);
   const section = (key, list) => `<h2>${t(key)}</h2>${list.length ? table(`${head([[""], ["compare.col_dashboard", "n"], ["compare.col_sheet", "n"], [""]])}<tbody>${list.sort((a, b) => (a.state === "agree") - (b.state === "agree") || a.label.localeCompare(b.label)).map((i) => `<tr><td>${esc(i.label)}</td>${n(i.ledger)}${n(i.sheet)}<td>${cmpBadge(i.state)}${i.state === "differ" ? ` <span class="muted">${t("compare.off_by", { amount: money(Math.abs(i.ledger - i.sheet)) })}</span>` : ""}</td></tr>`).join("")}</tbody>`) : `<p class="muted">${t("compare.nothing")}</p>`}`;
-  // Per member: cash dues here vs what the sheet booked (this was the Sheet column on Dues).
-  const byMember = duesFor(d, m).rows.filter((r) => r.sheet !== null || r.cashDues > 0).map((r) => `<tr><td><a href="/members/${r.member.id}">${esc(r.member.name)}</a></td>${n(r.cashDues || null)}<td class="n">${r.sheet === null ? "" : `${money(r.sheet)} ${r.sheetOk ? badge(t("compare.match"), "ok", plain("compare.match_title")) : badge(t("compare.mismatch"), "bad", plain("compare.mismatch_title"))}`}</td></tr>`).join("");
-  const memberSection = `<h2>${t("compare.dues_members")}</h2>${byMember ? table(`${head([["compare.col_member"], ["compare.col_cash", "n"], ["compare.col_sheet", "n"]])}<tbody>${byMember}</tbody>`) : `<p class="muted">${t("compare.nothing")}</p>`}`;
   const body = `${backToMore()}<h1>${t("compare.heading", { month: periodLabel(m) })}</h1>${monthNav("/compare", m)}<p class="back"><a href="/compare">${t("compare.all_months")}</a></p>${snap}
 ${c.sheetHasPeriod ? "" : `<div class="banner">${t("compare.sheet_empty")}</div>`}
 <div class="tiles">${tile(esc(CMP.agree), String(c.counts.agree), "", "ok")}${tile(esc(CMP.differ), String(c.counts.differ), "", c.counts.differ ? "bad" : "")}${tile(esc(CMP.only_sheet), String(c.counts.only_sheet), "", c.counts.only_sheet ? "warn" : "")}${tile(esc(CMP.only_dash), String(c.counts.only_dash), "", c.counts.only_dash ? "warn" : "")}</div>
-${section("compare.dues", c.items.dues)}${memberSection}${section("compare.bills", c.items.invoices)}${section("compare.paid", c.items.payments)}${section("compare.deposits", c.items.deposits)}`;
+${section("compare.dues", c.items.dues)}${section("compare.bills", c.items.invoices)}${section("compare.paid", c.items.payments)}${section("compare.deposits", c.items.deposits)}`;
   return page("compare.title", body, user);
 }
 

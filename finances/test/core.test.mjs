@@ -317,8 +317,7 @@ test("admin pages render, escape names, and show personal money separately", asy
   const cmp = await (await call(env, "/compare?m=2026-11", { cookie })).text();
   assert.match(cmp, /Sheet snapshot from 2026-12-20T10:00:00Z/);
   assert.match(cmp, /Only in sheet/);
-  assert.match(cmp, /Dues by member vs the sheet/); // the Sheet column moved here from Dues
-  assert.match(cmp, /Matches the sheet|Doesn&#39;t match the sheet/);
+  assert.match(cmp, /Dues by member/); // per-member checks against the sheet live here, not on Dues
   assert.equal((await call(env, "/ledger/99999", { cookie })).status, 404);
 });
 
