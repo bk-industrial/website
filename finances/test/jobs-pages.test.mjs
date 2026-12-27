@@ -33,17 +33,20 @@ const addExpense = (env, vendor, status, created, extra = {}) => env.DB.prepare(
   .bind("member" in extra ? extra.member : 1, vendor, extra.cents ?? 2500, status, extra.period ?? null, created).run();
 const leadText = (html) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
-test("member home says what they owe for the newest invoice, how to pay, then that they're paid up", async () => {
+test("member home says what they owe for the newest sent invoice, how to pay, then that they're paid up", async () => {
   const env = await setup();
   await storeInvoice(env, P);
+  // Worked out but not sent yet (still with Jesse): members don't see that amount.
   let html = await (await expenses(env, get("/me"), memberA)).text();
-  assert.match(html, /You owe <b>\$750\.00<\/b> for January 2027\./);
+  assert.doesNotMatch(html, /for January 2027/, "an invoice that hasn't gone out isn't shown to members");
+  await invoices(env, post(`/invoices/${P}/status`, { status: "sent" }));
+  html = await (await expenses(env, get("/me"), memberA)).text();
+  assert.match(html, /You owe <b>\$750<\/b> for January 2027\./);
   assert.match(html, /Send it to Zelle pay@example\.com by January 1\./, "the pay-to line comes from the invoice rules");
   assert.match(html, /<a class="btn primary" href="\/expense">Submit an expense<\/a>/);
   assert.match(html, /<details><summary>All months<\/summary>/);
   assert.ok(html.indexOf("You owe") < html.indexOf("All months"), "the answer comes before the month table");
-  // A payment for January after the invoice was worked out (the invoice is drafted, so it isn't recomputed)
-  await invoices(env, post(`/invoices/${P}/status`, { status: "drafted" }));
+  // A payment for January after the invoice went out
   await env.DB.prepare("INSERT INTO ledger (txn_date, period, kind, member_id, cents, account, source_ref) VALUES ('2027-01-01', ?, 'dues', 1, 75000, 'amex_business', 'pay-a')").bind(P).run();
   html = await (await expenses(env, get("/me"), memberA)).text();
   assert.match(html, /You're paid up through January 2027\./);
@@ -57,9 +60,9 @@ test("member home without an invoice uses expected dues less credits; direct ACH
   await env.DB.prepare("INSERT INTO expected (member_id, period, cents) VALUES (1, ?, 75000), (2, ?, 75000)").bind(now, now).run();
   await env.DB.prepare("INSERT INTO ledger (txn_date, period, kind, member_id, cents, account, source_ref) VALUES (?, ?, 'expense', 1, 5000, 'member_paid', 'exp-a')").bind(`${now}-02`, now).run();
   let html = await (await expenses(env, get("/me"), memberA)).text();
-  assert.match(html, /You owe <b>\$700\.00<\/b> for [A-Z][a-z]+ \d{4}\./);
+  assert.match(html, /You owe <b>\$700<\/b> for [A-Z][a-z]+ \d{4}\./);
   html = await (await expenses(env, get("/me"), { email: "b@example.com", role: "member", memberId: 2 })).text();
-  assert.match(html, /You owe <b>\$750\.00<\/b>/);
+  assert.match(html, /You owe <b>\$750<\/b>/);
   assert.match(html, /direct bank transfer/);
   assert.doesNotMatch(html, /Send it to/);
 });
@@ -138,4 +141,11 @@ test("Invoice leads with the newest month's steps and its one next act; past mon
   assert.match(html, /January 2027 went out to members\./, "the month page leads with one sentence too");
   html = await (await invoices(env, get("/invoices"))).text();
   assert.match(leadText(html), /✓ Approved done ✓ Sent to members done/);
+});
+
+test("member home lists credits booked from the sheet when there are few form expenses", async () => {
+  const env = await setup();
+  await env.DB.prepare("INSERT INTO ledger (txn_date, period, kind, member_id, counterparty, cents, account, source_ref) VALUES ('2026-11-03', '2026-11', 'expense', 1, 'Test Hardware', 4200, 'member_paid', 'sheet-x')").run();
+  const html = await (await expenses(env, get("/me"), memberA)).text();
+  assert.match(html, /Test Hardware.*\$42.*credited to November 2026/);
 });
