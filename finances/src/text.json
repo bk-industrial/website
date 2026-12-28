@@ -49,13 +49,13 @@
     "submit": "Email me a link",
     "expired": "That link expired or was already used. Ask for a new one below.",
     "check_title": "Check your email",
-    "check_body": "If that address belongs to a BKIA member or admin, a sign-in link is on its way. It works for 20 minutes.",
+    "check_body": "If that address belongs to a BKIA member or admin, a sign-in link is on its way. It's valid for 20 minutes.",
     "back": "Back",
     "verify_heading": "Sign in to BKIA Finances",
     "verify_button": "Sign in",
     "mail_subject": "Sign in to BKIA Finances",
     "mail_body": [
-      "Here's your link to sign in to BKIA Finances. It works for 20 minutes.",
+      "Here's your link to sign in to BKIA Finances. It's valid for 20 minutes.",
       "",
       "{link}",
       "",
@@ -66,7 +66,7 @@
   "labels": {
     "kind": {
       "dues": "Dues",
-      "dues_offset": "Dues offset (a shop bill they pay)",
+      "dues_offset": "Dues offset (a shop bill paid by the member)",
       "deposit_in": "Deposit in",
       "deposit_refund": "Deposit refund",
       "landlord_invoice": "Landlord bill",
@@ -95,7 +95,7 @@
     "type": {
       "full": "Full",
       "flex": "Flex",
-      "flex_laser": "Flex + laser",
+      "flex_laser": "Laser-only flex",
       "other": "Other"
     },
     "status": {
@@ -140,7 +140,7 @@
     "via": {
       "email": "by email",
       "upload": "uploaded",
-      "admin": "entered by an admin"
+      "admin": "entered by hand"
     },
     "invoice_status": {
       "computed": "computed",
@@ -160,7 +160,7 @@
   },
   "badges": {
     "personal": "Gabe personal",
-    "personal_title": "Landed in or paid from Gabe's personal account. Reconciled separately.",
+    "personal_title": "Paid to or from Gabe's personal account. Reconciled separately.",
     "inferred": "inferred",
     "inferred_title": "Worked out from other records. Not seen on a statement or alert.",
     "unverified": "unverified",
@@ -193,8 +193,8 @@
     "rent_paid": "Rent is paid.",
     "rent_left": "Rent: {amount} still to pay.",
     "rent_none": "No rent bill yet.",
-    "needs_you": "What needs you",
-    "nothing": "Nothing needs you right now.",
+    "needs_you": "Issues needing your attention",
+    "nothing": "Nothing for you right now.",
     "review": { "one": "{count} expense is waiting for your review.", "other": "{count} expenses are waiting for your review." },
     "review_go": "Review expenses",
     "unpaid": { "one": "{count} member hasn't paid yet.", "other": "{count} members haven't paid yet." },
@@ -228,13 +228,13 @@
   },
   "more": {
     "title": "More",
-    "lead": "Pages you need now and then.",
+    "lead": "Pages you don't need often.",
     "fund": "Board update",
-    "fund_line": "The Fund balance and this month's numbers, ready to paste in the board notes.",
+    "fund_line": "The Fund balance and this month's numbers, formatted for the board notes.",
     "landlord": "Landlord",
-    "landlord_line": "Rent and electricity bills, and what's been paid on them.",
+    "landlord_line": "Rent and electricity bills, and payments against them.",
     "deposits": "Deposits",
-    "deposits_line": "What each member has on deposit, and refunds due.",
+    "deposits_line": "Money held for each member, including deposit and refunds due.",
     "compare": "Check against the sheet",
     "compare_line": "Where this app and the shared sheet disagree, and why.",
     "members": "Members",
@@ -250,8 +250,8 @@
   "dues": {
     "title": "Dues",
     "heading": "{month} dues",
-    "lead": "{paid} of {count} paid. {amount} still out.",
-    "lead_done": "{paid} of {count} paid. Nothing still out.",
+    "lead": "{paid} of {count} paid. {amount} still outstanding.",
+    "lead_done": "{paid} of {count} paid. Nothing outstanding.",
     "not_paid": "Not paid yet",
     "all_paid": "Everyone has paid.",
     "no_record_ach": "No record yet (pays by bank transfer)",
@@ -272,7 +272,7 @@
 
   "landlord": {
     "title": "Landlord",
-    "help": "Grouped by the month each bill is for. Payments after the 10th are marked late.",
+    "help": "Grouped by month. Payments after the 10th are marked late.",
     "unpaid": "{amount} unpaid",
     "overpaid": "{amount} overpaid",
     "settled": "settled",
@@ -294,7 +294,7 @@
 
   "deposits": {
     "title": "Deposits",
-    "lead": "What each member has on deposit. Check the flagged ones before a refund.",
+    "lead": "Deposit held for each member. Check the flagged ones before a refund.",
     "held": "Held now",
     "to_check": "To check",
     "to_check_sub": "roster and ledger differ, or the member left",
