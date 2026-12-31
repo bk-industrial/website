@@ -6,6 +6,9 @@ import { makeEnv, decodeMime } from "./d1shim.mjs";
 import worker from "../src/index.js";
 import { applyImport, classifySheetRow, normDate, signedCents, processStaged } from "../src/import.js";
 import { loadData, duesFor, compareFor, duesStatus, landlordFor, depositsFor, defaultPeriod } from "../src/views.js";
+import { readFileSync } from "node:fs";
+// Wording comes from text.json, which admins edit by hand, so tests read it from there instead of copying it.
+const TEXT = JSON.parse(readFileSync(new URL("../src/text.json", import.meta.url), "utf8"));
 
 const SCHEMA = fileURLToPath(new URL("../schema.sql", import.meta.url));
 const BASE = "https://shop.bkindustrial.art/finances";
@@ -308,7 +311,7 @@ test("admin pages render, escape names, and show personal money separately", asy
   const ov = await (await call(env, "/?m=2026-11", { cookie })).text();
   assert.match(ov, /<h1>November 2026<\/h1>/);
   assert.match(ov, /Rent is paid\./);
-  assert.match(ov, /What needs you/);
+  assert.ok(ov.includes(TEXT.home.needs_you), "Home shows the needs-you heading from text.json");
   assert.match(ov, /line(s)? differ(s)? from the sheet this month/);
   // Deposits: the "to check" number matches Home's card, and rows needing a check come before the folded rest.
   const depHtml = await (await call(env, "/deposits", { cookie })).text();
@@ -492,7 +495,7 @@ test("Home shows only what needs you, with names and the next act", async () => 
   const quiet = makeEnv(SCHEMA);
   await quiet.DB.prepare("INSERT INTO admin_emails (email) VALUES (?)").bind("admin@example.com").run();
   const c2 = await signIn(quiet, "admin@example.com");
-  assert.match(await (await call(quiet, "/", { cookie: c2 })).text(), /Nothing needs you right now\./);
+  assert.match(await (await call(quiet, "/", { cookie: c2 })).text(), new RegExp(TEXT.home.nothing.replace(/[.?*+^$()|[\]\\]/g, "\\$&")));
 });
 
 test("Dues lists who hasn't paid first; paid and paused fold away; the sheet check moved to /compare", async () => {
@@ -502,7 +505,7 @@ test("Dues lists who hasn't paid first; paid and paused fold away; the sheet che
   const cookie = await signIn(env, "admin@example.com");
   const html = await (await call(env, "/dues?m=2026-11", { cookie })).text();
   assert.match(html, /aria-current="page">Dues</);
-  assert.match(html, /1 of 3 paid\. \$900 still out\./);
+  assert.ok(html.includes(TEXT.dues.lead.replace("{paid}", "1").replace("{count}", "3").replace("{amount}", "$900")), "Dues lead from text.json");
   const at = (s) => { const i = html.indexOf(s); assert.ok(i >= 0, s); return i; };
   assert.ok(at("Not paid yet") < at("Test Member D") && at("Test Member D") < at("<summary>Paid (1)</summary>") && at("<summary>Paid (1)</summary>") < at("Test Member A"));
   assert.ok(at("Test Member D") < at("Test Member B"), "missing before no record yet");

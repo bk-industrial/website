@@ -825,7 +825,7 @@
     "breakdown": "Breakdown",
     "every_column": "Charges, credits and payments for each member",
     "actions_help": "These only fix the record here. Nothing is sent from this page.",
-    "next": {"bills": "Next: work out the invoice from the bills.", "computed": "Next: the monthly routine drafts the email to Jesse for Gabe to send.", "drafted": "With Jesse since {since}. Once he approves, the members' email goes out from Gabe's Gmail, then mark it sent here.", "sent": "Nothing left to do for this month."},
+    "next": {"bills": "Next: work out the invoice from the bills.", "computed": "Next: the monthly routine drafts the email to Jesse for Gabe to send.", "drafted": "With Jesse since {since}. Once he approves, the members' email goes out from Gabe's Gmail and is marked sent here.", "sent": "Nothing left to do for this month."},
     "col_member": "Member",
     "col_charge": "Charge",
     "col_credits": "Expense credits",
